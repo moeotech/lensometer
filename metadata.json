@@ -1,0 +1,6 @@
+{
+  "name": "LensMeasure",
+  "description": "Smart Optical Spectacle Lens Measurement & Calibration System for android devices",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
