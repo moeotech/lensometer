@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
+import com.example.models.CalibrationProfile
+import com.example.models.DisplacementExperimentResult
 import com.example.models.MeasurementResult
 import java.io.File
 import java.io.FileOutputStream
@@ -105,6 +107,43 @@ class MeasurementExporter(private val context: Context) {
                 appendLine("${r.id},${r.timestamp},${r.eye.name},${r.lensType.name},${r.sphere},${r.cylinder},${r.axis},${r.add},${r.prismHorizontal},${r.prismVertical},${r.opticalCenterX},${r.opticalCenterY},${r.confidence},${r.measurementStatus.name},${r.calibrationVersion},${r.deviceModel}")
             }
         }
+        file.writeText(content)
+        return file
+    }
+
+    fun exportDisplacementExperimentCsv(
+        experiment: DisplacementExperimentResult,
+        calibration: CalibrationProfile?
+    ): File {
+        val file = File(context.cacheDir, "Optical_Displacement_Data_${System.currentTimeMillis()}.csv")
+        val timestamp = System.currentTimeMillis()
+
+        val content = buildString {
+            appendLine("# OPTICAL DISPLACEMENT EXPERIMENT RAW DATA EXPORT")
+            appendLine("# Date: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(timestamp))}")
+            appendLine("# Lens Label: ${experiment.lensLabel}")
+            appendLine("# Tracked Points Count: ${experiment.trackedPointsCount}")
+            appendLine("# Mean DX (px): ${experiment.meanDx}, Mean DY (px): ${experiment.meanDy}")
+            appendLine("# StdDev DX: ${experiment.stdDevDx}, StdDev DY: ${experiment.stdDevDy}")
+            appendLine("# Mean Magnitude (px): ${experiment.meanMagnitude}")
+            appendLine("# Tracking Confidence: ${experiment.trackingConfidence}")
+
+            if (calibration != null) {
+                appendLine("# CALIBRATION PARAMETERS")
+                appendLine("# Camera Matrix Intrinsic fx/fy/cx/cy: ${calibration.intrinsicMatrix.joinToString(";")}")
+                appendLine("# Distortion Coefficients [k1, k2, p1, p2, k3]: ${calibration.distortionCoefficients.joinToString(";")}")
+                appendLine("# RMS Reprojection Error (px): ${calibration.errorPixels}")
+            } else {
+                appendLine("# CALIBRATION PARAMETERS: DEFAULT_UNAVAILABLE")
+            }
+
+            appendLine("timestamp,lensId,x,y,referenceX,referenceY,lensX,lensY,dx,dy,magnitude,angle,trackingConfidence")
+
+            for (v in experiment.field.vectors) {
+                appendLine("$timestamp,${experiment.lensLabel},${v.refX},${v.refY},${v.refX},${v.refY},${v.obsX},${v.obsY},${v.dx},${v.dy},${v.magnitude},${v.angleDegrees},${v.confidence}")
+            }
+        }
+
         file.writeText(content)
         return file
     }

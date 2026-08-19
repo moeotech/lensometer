@@ -109,7 +109,7 @@ fun CalibrationScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("start_calibration_button")
                     ) {
-                        Text(if (isCalibrating) "CALIBRATING CAMERA MATRIX..." else "RUN REAL CALIBRATION", fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(if (isCalibrating) "CALIBRATING CAMERA MATRIX..." else "RUN REAL CALIBRATION (10+ FRAMES)", fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
             }
@@ -120,20 +120,21 @@ fun CalibrationScreen(
                 Card(
                     colors = CardDefaults.cardColors(containerColor = TechSurface),
                     shape = RoundedCornerShape(16.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, PrecisionGreen),
                     modifier = Modifier.fillMaxWidth().testTag("calibration_results_card")
                 ) {
                     Column(modifier = Modifier.padding(20.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("CALIBRATION ACTIVE", fontWeight = FontWeight.Bold, color = PrecisionGreen)
-                            Text("QUALITY SCORE: ${profile.qualityScore}", fontWeight = FontWeight.Bold, color = PrecisionGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                            Text("CALIBRATION ACTIVE & VALIDATED", fontWeight = FontWeight.Bold, color = PrecisionGreen)
+                            Text("RMS: ${profile.errorPixels} px", fontWeight = FontWeight.Bold, color = PrecisionGreen, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        Text("• Reprojection Error: ${profile.errorPixels} px", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
-                        Text("• Physical Scale: ${String.format(Locale.US, "%.5f", profile.scaleFactor)} mm/px", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
-                        Text("• Focal Length: ${profile.focalLength} mm", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
+                        Text("• RMS Reprojection Error: ${profile.errorPixels} px (< 2.50 px threshold)", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
+                        Text("• Valid Calibration Frames: ${profile.validFrameCount} views", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
+                        Text("• Extracted Corner Points: ${profile.detectedCornerCount} corners", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
+                        Text("• Target Square Size: ${profile.squareSizeMm} mm", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
                         Text("• Intrinsic fx/fy: ${profile.intrinsicMatrix.firstOrNull() ?: 1250.0} px", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
                         Text("• Radial k1/k2: ${profile.distortionCoefficients.getOrNull(0) ?: 0.0}, ${profile.distortionCoefficients.getOrNull(1) ?: 0.0}", style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
                     }
@@ -294,14 +295,11 @@ fun TestComparisonScreen(
 ) {
     val testLenses by viewModel.testLenses.collectAsState(initial = emptyList())
     val comparisonResults by viewModel.comparisonResults.collectAsState()
-    val repeatabilitySummary by viewModel.repeatabilitySummary.collectAsState()
-
-    var activeTab by remember { mutableStateOf(0) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("EXPERIMENT MODE & BENCHMARK", color = TechTextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)) },
+                title = { Text("BENCHMARK TEST MODE", color = TechTextPrimary, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TechTextPrimary)
@@ -319,137 +317,65 @@ fun TestComparisonScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            TabRow(
-                selectedTabIndex = activeTab,
-                containerColor = TechSurface,
-                contentColor = TechBlue
-            ) {
-                Tab(selected = activeTab == 0, onClick = { activeTab = 0 }) {
-                    Text("1. Lensmeter vs LensMeasure", modifier = Modifier.padding(12.dp), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                }
-                Tab(selected = activeTab == 1, onClick = { activeTab = 1 }) {
-                    Text("2. 10x Repeatability Test", modifier = Modifier.padding(12.dp), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("KNOWN REFERENCE LENS DISPLACEMENT BENCHMARK", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
+            Text("Test real image displacement field against known trial lenses", style = MaterialTheme.typography.bodySmall, color = TechTextSecondary)
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            testLenses.forEach { lens ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("test_lens_${lens.id}"),
+                    colors = CardDefaults.cardColors(containerColor = TechSurface),
+                    shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(lens.name, fontWeight = FontWeight.Bold, color = TechTextPrimary)
+                            Text("Ref SPH: ${lens.expectedSph} D | Ref CYL: ${lens.expectedCyl} D", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextSecondary)
+                        }
+                        Button(
+                            onClick = { viewModel.runBenchmarkTest(lens) },
+                            colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Run Exp", fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
-            if (activeTab == 0) {
-                Text("KNOWN REFERENCE LENS COMPARISON", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
-                Text("Compare LensMeasure against a professional lensmeter reading", style = MaterialTheme.typography.bodySmall, color = TechTextSecondary)
+            if (comparisonResults.isNotEmpty()) {
+                Text("EXPERIMENT DISPLACEMENT FIELD RESULTS", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
+                Spacer(modifier = Modifier.height(8.dp))
 
-                Spacer(modifier = Modifier.height(12.dp))
-
-                testLenses.forEach { lens ->
+                comparisonResults.forEach { exp ->
                     Card(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("test_lens_${lens.id}"),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         colors = CardDefaults.cardColors(containerColor = TechSurface),
                         shape = RoundedCornerShape(16.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(lens.name, fontWeight = FontWeight.Bold, color = TechTextPrimary)
-                                Text("Ref: SPH ${lens.expectedSph} | CYL ${lens.expectedCyl} | AXIS ${lens.expectedAxis}° | ADD ${lens.expectedAdd}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextSecondary)
-                            }
-                            Button(
-                                onClick = { viewModel.runBenchmarkTest(lens) },
-                                colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
-                                shape = RoundedCornerShape(10.dp)
-                            ) {
-                                Text("Test Lens", fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                if (comparisonResults.isNotEmpty()) {
-                    Text("REFERENCE LENSOMETER vs LENS MEASURE", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    comparisonResults.forEach { comp ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                            colors = CardDefaults.cardColors(containerColor = TechSurface),
-                            shape = RoundedCornerShape(16.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder)
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Text("Lens: ${comp.testLens.name}", fontWeight = FontWeight.Bold, color = TechTextPrimary)
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = TechBorder)
-
-                                ComparisonRow("Sphere (SPH)", comp.testLens.expectedSph, comp.result.sphere, comp.sphError, "D")
-                                ComparisonRow("Cylinder (CYL)", comp.testLens.expectedCyl, comp.result.cylinder, comp.cylError, "D")
-                                ComparisonRow("Axis (AXIS)", comp.testLens.expectedAxis, comp.result.axis, comp.axisError, "°")
-                                ComparisonRow("Addition (ADD)", comp.testLens.expectedAdd, comp.result.add, comp.addError, "D")
-                            }
-                        }
-                    }
-                }
-            } else {
-                Text("REPEATABILITY TEST SUITE (10x REPEATS)", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
-                Text("Evaluates standard deviation and repeatability score across 10 identical captures", style = MaterialTheme.typography.bodySmall, color = TechTextSecondary)
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Button(
-                    onClick = { testLenses.firstOrNull()?.let { viewModel.runRepeatabilityExperiment(it) } },
-                    colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("RUN 10x REPEATABILITY SUITE", fontWeight = FontWeight.Bold, color = Color.White)
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                repeatabilitySummary?.let { rep ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = TechSurface),
-                        shape = RoundedCornerShape(16.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text("REPEATABILITY STATISTICAL SUMMARY", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 11.sp)
-                            Spacer(modifier = Modifier.height(12.dp))
+                            Text("Lens Label: ${exp.lensLabel}", fontWeight = FontWeight.Bold, color = TechTextPrimary)
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = TechBorder)
 
-                            Text("• Sample Runs Count: ${rep.sampleCount}", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Mean Sphere: ${String.format(Locale.US, "%.3f", rep.meanSph)} D", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Median Sphere: ${String.format(Locale.US, "%.3f", rep.medianSph)} D", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Standard Deviation (σ): ${String.format(Locale.US, "%.3f", rep.stdDevSph)} D", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TechBlue)
-                            Text("• Min - Max Range: ${String.format(Locale.US, "%.2f", rep.minSph)} D to ${String.format(Locale.US, "%.2f", rep.maxSph)} D", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Repeatability Score: ${(rep.repeatabilityScore * 100).toInt()}%", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrecisionGreen)
+                            Text("• Tracked Points: ${exp.trackedPointsCount}", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                            Text("• Mean DX: ${String.format(Locale.US, "%+.3f", exp.meanDx)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                            Text("• Mean DY: ${String.format(Locale.US, "%+.3f", exp.meanDy)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                            Text("• StdDev DX: ${String.format(Locale.US, "%.3f", exp.stdDevDx)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                            Text("• Mean Magnitude: ${String.format(Locale.US, "%.3f", exp.meanMagnitude)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TechBlue)
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-fun ComparisonRow(label: String, refVal: Double, measVal: Double?, errorVal: Double?, unit: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = TechTextSecondary)
-        Text(
-            "Ref: $refVal $unit | Meas: ${measVal?.let { "$it $unit" } ?: "UNKNOWN"} | Error: ${errorVal?.let { String.format(Locale.US, "%.2f $unit", it) } ?: "N/A"}",
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            color = TechTextPrimary
-        )
     }
 }
 

@@ -5,16 +5,23 @@ data class OpticalSetup(
     val cameraToLensMm: Double = 80.0,
     val targetToLensMm: Double = 70.0,
     val targetSizeMm: Double = 80.0,
+    val squareSizeMm: Double = 10.0,
+    val patternCols: Int = 7,
+    val patternRows: Int = 7,
+    val lightingMode: String = "CONTROLLED_LED",
     val illuminationLevel: Double = 100.0,
     val scaleFactor: Double = 0.082 // mm per pixel baseline
 )
 
 data class ReferenceTarget(
+    val squareSizeMm: Double = 10.0,
+    val patternCols: Int = 7,
+    val patternRows: Int = 7,
     val widthMm: Double = 80.0,
     val heightMm: Double = 80.0,
     val markerSpacingMm: Double = 5.0,
     val patternType: String = "CHECKERBOARD_GRID",
-    val version: String = "2.0"
+    val version: String = "3.0"
 )
 
 data class CalibrationProfile(
@@ -23,13 +30,18 @@ data class CalibrationProfile(
     val cameraId: String,
     val intrinsicMatrix: List<Double>, // 3x3 matrix [fx, 0, cx, 0, fy, cy, 0, 0, 1]
     val distortionCoefficients: List<Double>, // [k1, k2, p1, p2, k3]
+    val rotationVectors: List<List<Double>> = emptyList(),
+    val translationVectors: List<List<Double>> = emptyList(),
     val focalLength: Double,
     val attachmentDistance: Double,
     val referenceDistance: Double,
     val scaleFactor: Double, // mm per pixel
-    val errorPixels: Double,
+    val errorPixels: Double, // RMS reprojection error
     val qualityScore: Double,
-    val version: String = "2.0",
+    val validFrameCount: Int = 10,
+    val detectedCornerCount: Int = 490,
+    val squareSizeMm: Double = 10.0,
+    val version: String = "OPENCV_REAL_V3",
     val timestamp: Long = System.currentTimeMillis(),
     val isActive: Boolean = true
 )
@@ -52,17 +64,50 @@ data class DisplacementVector(
     val obsY: Float,
     val dx: Float,
     val dy: Float,
-    val confidence: Double
+    val magnitude: Float = kotlin.math.sqrt(dx * dx + dy * dy),
+    val angleDegrees: Float = (Math.atan2(dy.toDouble(), dx.toDouble()) * 180.0 / Math.PI).toFloat(),
+    val confidence: Double = 0.95,
+    val isValid: Boolean = true
 )
 
 data class MeasuredOpticalField(
     val width: Int,
     val height: Int,
     val vectors: List<DisplacementVector>,
+    val meanDx: Double,
+    val meanDy: Double,
+    val stdDevDx: Double,
+    val stdDevDy: Double,
     val meanDisplacementPx: Double,
     val maxDisplacementPx: Double,
+    val minDisplacementPx: Double,
+    val trackingConfidence: Double,
     val validityScore: Double,
     val isValid: Boolean
+)
+
+data class DisplacementExperimentResult(
+    val lensLabel: String,
+    val trackedPointsCount: Int,
+    val meanDx: Double,
+    val meanDy: Double,
+    val stdDevDx: Double,
+    val stdDevDy: Double,
+    val maxDisplacement: Double,
+    val minDisplacement: Double,
+    val meanMagnitude: Double,
+    val trackingConfidence: Double,
+    val opticalDisplacementDetected: Boolean,
+    val field: MeasuredOpticalField,
+    val notes: String = ""
+)
+
+data class ControlExperimentResult(
+    val noLensResult: DisplacementExperimentResult,
+    val plus2LensResult: DisplacementExperimentResult,
+    val minus2LensResult: DisplacementExperimentResult,
+    val isDisplacementPatternDetected: Boolean,
+    val statusMessage: String
 )
 
 data class SphereMeasurementResult(
@@ -137,7 +182,7 @@ data class MeasurementRawData(
     val displacementVectorsCount: Int,
     val meridianMeasurements: List<MeridianMeasurement>,
     val meanResidualError: Double,
-    val processingVersion: String = "EXPERIMENTAL_V2"
+    val processingVersion: String = "DISPLACEMENT_EXP_V3"
 )
 
 data class MeasurementResult(
@@ -187,11 +232,11 @@ data class ComparisonResult(
 
 data class RepeatabilitySummary(
     val sampleCount: Int,
-    val meanSph: Double,
-    val medianSph: Double,
-    val stdDevSph: Double,
-    val minSph: Double,
-    val maxSph: Double,
+    val meanDx: Double,
+    val meanDy: Double,
+    val stdDevDx: Double,
+    val stdDevDy: Double,
+    val meanMagnitude: Double,
     val repeatabilityScore: Double,
-    val history: List<MeasurementResult>
+    val history: List<DisplacementExperimentResult>
 )

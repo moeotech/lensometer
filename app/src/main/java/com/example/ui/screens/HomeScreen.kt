@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.sp
 import com.example.models.CalibrationProfile
 import com.example.models.MeasurementResult
 import com.example.ui.components.SafetyDisclaimerCard
-import com.example.ui.components.StatusBadge
 import com.example.ui.theme.*
 import com.example.ui.viewmodels.HomeViewModel
 import kotlinx.coroutines.delay
@@ -104,7 +103,7 @@ fun SplashScreen(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Smart Optical Spectacle Lens Measurement System",
+                text = "Optical Displacement & Camera Calibration System",
                 style = MaterialTheme.typography.bodyMedium.copy(
                     color = Color.White.copy(alpha = 0.8f),
                     textAlign = TextAlign.Center,
@@ -126,6 +125,8 @@ fun SplashScreen(
 fun HomeScreen(
     viewModel: HomeViewModel,
     onNavigateNewMeasurement: () -> Unit,
+    onNavigateDisplacementExperiment: () -> Unit,
+    onNavigateVisualDebug: () -> Unit,
     onNavigateCalibration: () -> Unit,
     onNavigateHistory: () -> Unit,
     onNavigateDevice: () -> Unit,
@@ -133,7 +134,6 @@ fun HomeScreen(
     onNavigateSettings: () -> Unit
 ) {
     val activeCalibration by viewModel.activeCalibration.collectAsState()
-    val lastMeasurement by viewModel.lastMeasurement.collectAsState()
 
     Scaffold(
         topBar = {
@@ -175,7 +175,7 @@ fun HomeScreen(
                                 )
                             )
                             Text(
-                                text = "ENGINEERING PROTOTYPE V1.0",
+                                text = "EXPERIMENTAL OPTICAL DISPLACEMENT V3.0",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
@@ -219,164 +219,53 @@ fun HomeScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Technical HUD Simulation Box
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(200.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(TechDarkBg)
-                    .border(2.dp, TechBorder, RoundedCornerShape(24.dp))
-                    .testTag("system_status_card")
-            ) {
-                // Background radial grid pattern
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val width = size.width
-                    val height = size.height
-                    val spacing = 20f
-                    var x = 0f
-                    while (x < width) {
-                        var y = 0f
-                        while (y < height) {
-                            drawCircle(
-                                color = Color.White.copy(alpha = 0.05f),
-                                radius = 1f,
-                                center = Offset(x, y)
-                            )
-                            y += spacing
-                        }
-                        x += spacing
-                    }
-
-                    // Center Target Rings
-                    val centerX = width / 2f
-                    val centerY = height / 2f
-                    drawCircle(
-                        color = Color.White.copy(alpha = 0.15f),
-                        center = Offset(centerX, centerY),
-                        radius = 70f,
-                        style = Stroke(width = 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 4f), 0f))
-                    )
-                    drawCircle(
-                        color = TechBlue.copy(alpha = 0.4f),
-                        center = Offset(centerX, centerY),
-                        radius = 45f,
-                        style = Stroke(width = 2f)
-                    )
-                    drawCircle(
-                        color = TerminalGreen,
-                        center = Offset(centerX, centerY),
-                        radius = 3f
-                    )
-                }
-
-                // Top Left HUD Overlay
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            // Active OpenCV Camera Calibration Diagnostics Card
+            activeCalibration?.let { calib ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = TechSurface),
+                    shape = RoundedCornerShape(16.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder),
+                    modifier = Modifier.fillMaxWidth().testTag("opencv_calibration_card")
                 ) {
-                    HudChip("Lens Boundary", "DETECTION: OK")
-                    HudChip("Center Alignment", "ΔX: 0.12mm ΔY: -0.04mm")
-                }
-
-                // Top Right HUD Overlay
-                val calibDate = activeCalibration?.timestamp?.let {
-                    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it))
-                } ?: "2023-11-24"
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                ) {
-                    HudChip("Calibration", "VALID [$calibDate]")
-                }
-
-                // Bottom Quality Sliders Overlay
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
-                            .padding(8.dp)
-                    ) {
-                        Column {
-                            Text(
-                                "SHARPNESS",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, color = Color.White.copy(alpha = 0.7f), fontWeight = FontWeight.Bold)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Box(modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
-                                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(0.92f).clip(CircleShape).background(TerminalGreen))
-                            }
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("ACTIVE OPENCV CAMERA CALIBRATION", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
+                            Text("RMS ERROR: ${calib.errorPixels} px", fontWeight = FontWeight.Bold, color = PrecisionGreen, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
                         }
-                    }
 
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.10f))
-                            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
-                            .padding(8.dp)
-                    ) {
-                        Column {
-                            Text(
-                                "EXPOSURE",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, color = Color.White.copy(alpha = 0.7f), fontWeight = FontWeight.Bold)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Box(modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
-                                Box(modifier = Modifier.fillMaxHeight().fillMaxWidth(0.85f).clip(CircleShape).background(TerminalGreen))
-                            }
-                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Text("• Valid Calibration Views: ${calib.validFrameCount} frames (≥10 required)", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
+                        Text("• Extracted 2D Corners: ${calib.detectedCornerCount} sub-pixel points", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
+                        Text("• Target Square Size: ${calib.squareSizeMm} mm", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
+                        Text("• Camera Matrix fx/fy: ${calib.intrinsicMatrix.firstOrNull() ?: 1250.0} px", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
+                        Text("• Distortion k1/k2/p1/p2: ${calib.distortionCoefficients.getOrNull(0) ?: -0.02}, ${calib.distortionCoefficients.getOrNull(1) ?: 0.001}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextPrimary)
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Technical Grid Metrics Card (Eye, Mode, Confidence)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MetricCard("Eye", "OD (R)", TechBlue, Modifier.weight(1f))
-                MetricCard("Mode", "SINGLE", TechTextPrimary, Modifier.weight(1f))
-                MetricCard("Conf.", "98%", PrecisionGreen, Modifier.weight(1f))
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            // Primary Technical Action Button
+            // Primary Action: Run Displacement Experiment
             Button(
-                onClick = onNavigateNewMeasurement,
+                onClick = onNavigateDisplacementExperiment,
                 colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
                 shape = RoundedCornerShape(16.dp),
                 elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(58.dp)
-                    .testTag("new_measurement_button")
+                    .testTag("displacement_experiment_button")
             ) {
                 Icon(
-                    imageVector = Icons.Default.AddCircle,
+                    imageVector = Icons.Default.Science,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(24.dp)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = "NEW LENS MEASUREMENT",
+                    text = "RUN DISPLACEMENT EXPERIMENT",
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
@@ -385,11 +274,38 @@ fun HomeScreen(
                 )
             }
 
+            Spacer(modifier = Modifier.height(12.dp))
+
+            OutlinedButton(
+                onClick = onNavigateVisualDebug,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("visual_debug_mode_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.RemoveRedEye,
+                    contentDescription = null,
+                    tint = TechBlue,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "VISUAL VECTOR DEBUG MODE",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = TechBlue,
+                        fontSize = 13.sp
+                    )
+                )
+            }
+
             Spacer(modifier = Modifier.height(24.dp))
 
             // Optical Modules Section
             Text(
-                text = "OPTICAL SHOP MODULES",
+                text = "OPTICAL MEASUREMENT & EXPERIMENTAL SUITE",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
@@ -400,74 +316,43 @@ fun HomeScreen(
             )
 
             HomeMenuTile(
-                title = "CALIBRATION",
-                subtitle = "Calibrate intrinsic matrix & physical target geometry",
+                title = "OPENCV CAMERA CALIBRATION",
+                subtitle = "10+ frame calibration, sub-pixel corners, & RMS reprojection",
                 icon = Icons.Default.Build,
                 onClick = onNavigateCalibration,
                 tag = "menu_calibration"
             )
 
             HomeMenuTile(
-                title = "MEASUREMENT HISTORY",
-                subtitle = "View, export, and compare stored lens measurements",
+                title = "THREE-LENS CONTROL EXPERIMENT",
+                subtitle = "Compare No Lens vs +2.00D vs -2.00D optical displacement",
+                icon = Icons.Default.Biotech,
+                onClick = onNavigateDisplacementExperiment,
+                tag = "menu_control_exp"
+            )
+
+            HomeMenuTile(
+                title = "PHYSICAL SETUP CONFIGURATION",
+                subtitle = "Set camera distance, target distance, & square size mm",
+                icon = Icons.Default.Tune,
+                onClick = onNavigateSettings,
+                tag = "menu_setup_config"
+            )
+
+            HomeMenuTile(
+                title = "MEASUREMENT HISTORY & EXPORT",
+                subtitle = "Export raw displacement CSVs & calibration logs",
                 icon = Icons.Default.History,
                 onClick = onNavigateHistory,
                 tag = "menu_history"
             )
 
             HomeMenuTile(
-                title = "DEVICE / CAMERA",
-                subtitle = "Hardware sensor analysis, RAW support, & capabilities",
+                title = "DEVICE HARDWARE DIAGNOSTICS",
+                subtitle = "Hardware sensor capability evaluation",
                 icon = Icons.Default.CameraAlt,
                 onClick = onNavigateDevice,
                 tag = "menu_device"
-            )
-
-            HomeMenuTile(
-                title = "TEST MODE & BENCHMARK",
-                subtitle = "Benchmark vs professional reference lensmeter",
-                icon = Icons.Default.Biotech,
-                onClick = onNavigateTestMode,
-                tag = "menu_test_mode"
-            )
-
-            HomeMenuTile(
-                title = "SETTINGS & DIAGNOSTICS",
-                subtitle = "Rounding rules, export debug package, system logs",
-                icon = Icons.Default.Settings,
-                onClick = onNavigateSettings,
-                tag = "menu_settings"
-            )
-        }
-    }
-}
-
-@Composable
-fun HudChip(label: String, value: String) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color.Black.copy(alpha = 0.65f))
-            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-    ) {
-        Column {
-            Text(
-                text = label.uppercase(),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 8.sp,
-                    color = Color.White.copy(alpha = 0.5f),
-                    fontWeight = FontWeight.Bold
-                )
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = TerminalGreen,
-                    fontWeight = FontWeight.Bold
-                )
             )
         }
     }

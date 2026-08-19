@@ -41,12 +41,12 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
         // Step 1: Detect lens boundary & reference pattern
         val lensRegion = visionEngine.detectLens(lensFrame)
         val refPattern = visionEngine.detectReference(reference)
-        val quality = visionEngine.calculateQuality(lensFrame)
 
         // Step 2: Compute actual image-based displacement field (Frame A vs Frame B)
         val opticalField = visionEngine.computeDisplacementField(
             referenceFrame = reference,
             lensFrame = lensFrame,
+            calibration = calibration,
             lensRegion = lensRegion,
             targetPattern = refPattern
         )
@@ -66,8 +66,7 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
             setup = setup
         )
 
-        // Step 5: ADD Measurement (UNKNOWN / null unless reliable bifocal segment detected)
-        val addDiopters: Double? = null // UNKNOWN - fake fixed 1.50 ADD removed
+        val addDiopters: Double? = null
 
         // Step 6: Optical Center & Decentration from zero-deviation point in measured field
         var zeroDevX = lensRegion?.centerX ?: (lensFrame.width / 2f)
@@ -137,7 +136,7 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
             displacementVectorsCount = opticalField.vectors.size,
             meridianMeasurements = cylAxisResult.meridianData,
             meanResidualError = sphereResult.uncertainty,
-            processingVersion = "EXPERIMENTAL_V2_REAL"
+            processingVersion = "EXPERIMENTAL_V3_REAL"
         )
 
         return MeasurementResult(
@@ -173,6 +172,7 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
         val field = visionEngine.computeDisplacementField(
             referenceFrame = reference,
             lensFrame = lensFrame,
+            calibration = calibration,
             lensRegion = lensRegion,
             targetPattern = refPattern
         )

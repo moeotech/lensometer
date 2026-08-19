@@ -31,11 +31,30 @@ fun LensMeasureNavGraph(
             HomeScreen(
                 viewModel = homeViewModel,
                 onNavigateNewMeasurement = { navController.navigate(Screen.NewMeasurement.route) },
+                onNavigateDisplacementExperiment = { navController.navigate(Screen.DisplacementExperiment.route) },
+                onNavigateVisualDebug = { navController.navigate(Screen.VisualDebug.route) },
                 onNavigateCalibration = { navController.navigate(Screen.Calibration.route) },
                 onNavigateHistory = { navController.navigate(Screen.MeasurementHistory.route) },
                 onNavigateDevice = { navController.navigate(Screen.DeviceCapabilities.route) },
                 onNavigateTestMode = { navController.navigate(Screen.TestComparison.route) },
                 onNavigateSettings = { navController.navigate(Screen.SettingsDiagnostics.route) }
+            )
+        }
+
+        composable(Screen.DisplacementExperiment.route) {
+            val expViewModel: DisplacementExperimentViewModel = viewModel()
+            DisplacementExperimentScreen(
+                viewModel = expViewModel,
+                onNavigateVisualDebug = { navController.navigate(Screen.VisualDebug.route) },
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(Screen.VisualDebug.route) {
+            val expViewModel: DisplacementExperimentViewModel = viewModel()
+            VisualDebugScreen(
+                viewModel = expViewModel,
+                onNavigateBack = { navController.popBackStack() }
             )
         }
 

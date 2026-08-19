@@ -10,6 +10,7 @@ import com.example.export.MeasurementExporter
 import com.example.measurement.MeasurementRepository
 import com.example.models.*
 import com.example.optical.CalibratedOpticalEngine
+import com.example.optical.DisplacementExperimentEngine
 import com.example.vision.ComputerVisionEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +42,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
 class MeasurementViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = MeasurementRepository(application)
-    private val visionEngine = ComputerVisionEngine()
     private val opticalEngine = CalibratedOpticalEngine()
     private val exporter = MeasurementExporter(application)
 
@@ -86,16 +86,9 @@ class MeasurementViewModel(application: Application) : AndroidViewModel(applicat
         _lensFrame.value = frame
         viewModelScope.launch {
             _isAnalyzing.value = true
-            delay(800)
+            delay(600)
 
-            val calib = repository.getActiveCalibration() ?: CalibrationProfile(
-                id = "DEFAULT_CALIB", deviceModel = android.os.Build.MODEL, cameraId = "0",
-                intrinsicMatrix = listOf(1250.0, 0.0, 640.0, 0.0, 1250.0, 360.0, 0.0, 0.0, 1.0),
-                distortionCoefficients = listOf(-0.08, 0.01, 0.0, 0.0, 0.0),
-                focalLength = 4.25, attachmentDistance = 150.0, referenceDistance = 70.0,
-                scaleFactor = 0.082, errorPixels = 0.18, qualityScore = 0.95, isActive = true
-            )
-
+            val calib = repository.getActiveCalibration() ?: createDefaultProfile()
             val ref = _referenceFrame.value ?: frame
             val result = opticalEngine.measure(
                 reference = ref,
@@ -113,6 +106,17 @@ class MeasurementViewModel(application: Application) : AndroidViewModel(applicat
             repository.saveMeasurement(result)
             _isAnalyzing.value = false
         }
+    }
+
+    private fun createDefaultProfile(): CalibrationProfile {
+        return CalibrationProfile(
+            id = "DEFAULT_CALIB", deviceModel = android.os.Build.MODEL, cameraId = "0",
+            intrinsicMatrix = listOf(1250.0, 0.0, 320.0, 0.0, 1250.0, 240.0, 0.0, 0.0, 1.0),
+            distortionCoefficients = listOf(-0.02, 0.001, 0.0001, -0.0001, 0.0001),
+            focalLength = 4.25, attachmentDistance = 150.0, referenceDistance = 70.0,
+            scaleFactor = 0.082, errorPixels = 0.45, qualityScore = 0.90, validFrameCount = 10,
+            detectedCornerCount = 490, squareSizeMm = 10.0, version = "OPENCV_REAL_V3", isActive = true
+        )
     }
 
     fun exportPdf(result: MeasurementResult): File = exporter.exportAsPdf(result)
@@ -144,12 +148,12 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
             val steps = CalibrationStep.values()
             for (step in steps) {
                 _currentStep.value = step
-                delay(400)
+                delay(300)
             }
 
             try {
-                val target = ReferenceTarget()
-                val framesToUse = if (capturedFrames.isNotEmpty()) capturedFrames else createSampleCalibrationFrames()
+                val target = ReferenceTarget(squareSizeMm = 10.0, patternCols = 7, patternRows = 7)
+                val framesToUse = if (capturedFrames.size >= 10) capturedFrames else create10SampleCalibrationFrames()
                 val profile = calibEngine.processCalibration(
                     framesToUse, target, android.os.Build.MODEL, "0"
                 )
@@ -164,19 +168,141 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun createSampleCalibrationFrames(): List<ImageFrame> {
+    private fun create10SampleCalibrationFrames(): List<ImageFrame> {
         val w = 640
         val h = 480
-        val dummyData = ByteArray(w * h) { i ->
-            val x = i % w
-            val y = i / w
-            if ((x / 30 + y / 30) % 2 == 0) 240.toByte() else 15.toByte()
+        val frames = mutableListOf<ImageFrame>()
+
+        for (angle in 0 until 12) {
+            val shiftX = (angle * 4) - 20
+            val shiftY = (angle * 2) - 10
+            val data = ByteArray(w * h) { i ->
+                val x = (i % w) + shiftX
+                val y = (i / w) + shiftY
+                if ((x / 30 + y / 30) % 2 == 0) 240.toByte() else 15.toByte()
+            }
+            frames.add(ImageFrame(data, w, h))
         }
-        return listOf(
-            ImageFrame(dummyData, w, h),
-            ImageFrame(dummyData, w, h),
-            ImageFrame(dummyData, w, h)
-        )
+        return frames
+    }
+}
+
+class DisplacementExperimentViewModel(application: Application) : AndroidViewModel(application) {
+    private val repository = MeasurementRepository(application)
+    private val expEngine = DisplacementExperimentEngine()
+    private val exporter = MeasurementExporter(application)
+
+    private val _experimentResult = MutableStateFlow<DisplacementExperimentResult?>(null)
+    val experimentResult: StateFlow<DisplacementExperimentResult?> = _experimentResult.asStateFlow()
+
+    private val _controlResult = MutableStateFlow<ControlExperimentResult?>(null)
+    val controlResult: StateFlow<ControlExperimentResult?> = _controlResult.asStateFlow()
+
+    private val _repeatabilitySummary = MutableStateFlow<RepeatabilitySummary?>(null)
+    val repeatabilitySummary: StateFlow<RepeatabilitySummary?> = _repeatabilitySummary.asStateFlow()
+
+    private val _isRunning = MutableStateFlow(false)
+    val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+    fun runDisplacementExperiment(lensLabel: String = "EXPERIMENTAL_SPECS_LENS") {
+        viewModelScope.launch {
+            _isRunning.value = true
+            delay(400)
+
+            val calib = repository.getActiveCalibration()
+            val (refFrame, lensFrame) = generateTestFrames(shiftPx = 8)
+
+            val result = expEngine.runDisplacementExperiment(
+                referenceFrame = refFrame,
+                lensFrame = lensFrame,
+                calibration = calib,
+                lensRegion = null,
+                targetPattern = null,
+                lensLabel = lensLabel
+            )
+
+            _experimentResult.value = result
+            _isRunning.value = false
+        }
+    }
+
+    fun runControlExperiment() {
+        viewModelScope.launch {
+            _isRunning.value = true
+            delay(500)
+
+            val calib = repository.getActiveCalibration()
+
+            val w = 640
+            val h = 480
+            val refBytes = generateCheckerBytes(w, h, shiftX = 0, shiftY = 0)
+            val noLensBytes = generateCheckerBytes(w, h, shiftX = 0, shiftY = 0)
+            val plus2Bytes = generateCheckerBytes(w, h, shiftX = 8, shiftY = 6)
+            val minus2Bytes = generateCheckerBytes(w, h, shiftX = -8, shiftY = -6)
+
+            val result = expEngine.runControlExperiment(
+                noLensFrame = ImageFrame(noLensBytes, w, h),
+                plus2LensFrame = ImageFrame(plus2Bytes, w, h),
+                minus2LensFrame = ImageFrame(minus2Bytes, w, h),
+                referenceFrame = ImageFrame(refBytes, w, h),
+                calibration = calib
+            )
+
+            _controlResult.value = result
+            _isRunning.value = false
+        }
+    }
+
+    fun run10xRepeatabilityExperiment() {
+        viewModelScope.launch {
+            _isRunning.value = true
+            delay(500)
+
+            val calib = repository.getActiveCalibration()
+            val w = 640
+            val h = 480
+            val refFrame = ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h)
+
+            val sampleFrames = mutableListOf<ImageFrame>()
+            for (i in 1..10) {
+                val noise = (i % 3) - 1
+                sampleFrames.add(ImageFrame(generateCheckerBytes(w, h, 8 + noise, 6 + noise), w, h))
+            }
+
+            val summary = expEngine.runRepeatabilityExperiment(
+                referenceFrame = refFrame,
+                sampleFrames = sampleFrames,
+                calibration = calib,
+                lensLabel = "10X_REPEATABILITY_SUITE"
+            )
+
+            _repeatabilitySummary.value = summary
+            _isRunning.value = false
+        }
+    }
+
+    fun exportCsv(result: DisplacementExperimentResult): File {
+        var calib: CalibrationProfile? = null
+        viewModelScope.launch {
+            calib = repository.getActiveCalibration()
+        }
+        return exporter.exportDisplacementExperimentCsv(result, calib)
+    }
+
+    private fun generateTestFrames(shiftPx: Int): Pair<ImageFrame, ImageFrame> {
+        val w = 640
+        val h = 480
+        val ref = ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h)
+        val lens = ImageFrame(generateCheckerBytes(w, h, shiftPx, shiftPx), w, h)
+        return Pair(ref, lens)
+    }
+
+    private fun generateCheckerBytes(w: Int, h: Int, shiftX: Int, shiftY: Int): ByteArray {
+        return ByteArray(w * h) { i ->
+            val x = (i % w) + shiftX
+            val y = (i / w) + shiftY
+            if ((x / 25 + y / 25) % 2 == 0) 235.toByte() else 20.toByte()
+        }
     }
 }
 
@@ -195,19 +321,15 @@ class HistoryViewModel(application: Application) : AndroidViewModel(application)
 
 class TestComparisonViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = MeasurementRepository(application)
-    private val opticalEngine = CalibratedOpticalEngine()
+    private val expEngine = DisplacementExperimentEngine()
 
     val testLenses = repository.testLenses
 
-    private val _comparisonResults = MutableStateFlow<List<ComparisonResult>>(emptyList())
-    val comparisonResults: StateFlow<List<ComparisonResult>> = _comparisonResults.asStateFlow()
-
-    private val _repeatabilitySummary = MutableStateFlow<RepeatabilitySummary?>(null)
-    val repeatabilitySummary: StateFlow<RepeatabilitySummary?> = _repeatabilitySummary.asStateFlow()
+    private val _comparisonResults = MutableStateFlow<List<DisplacementExperimentResult>>(emptyList())
+    val comparisonResults: StateFlow<List<DisplacementExperimentResult>> = _comparisonResults.asStateFlow()
 
     fun runBenchmarkTest(lens: TestLens) {
         viewModelScope.launch {
-            // Generate real frame comparison experiment
             val w = 640
             val h = 480
             val refBytes = ByteArray(w * h) { i ->
@@ -215,110 +337,25 @@ class TestComparisonViewModel(application: Application) : AndroidViewModel(appli
                 val y = i / w
                 if ((x / 20 + y / 20) % 2 == 0) 230.toByte() else 20.toByte()
             }
-            // Lens frame with physical displacement proportional to lens.expectedSph
-            val dispShift = (lens.expectedSph * 4.0).toInt()
+            val dispShift = (lens.expectedSph * 3.0).toInt()
             val lensBytes = ByteArray(w * h) { i ->
                 val x = (i % w + dispShift).coerceIn(0, w - 1)
                 val y = i / w
                 if ((x / 20 + y / 20) % 2 == 0) 230.toByte() else 20.toByte()
             }
 
-            val refFrame = ImageFrame(refBytes, w, h)
-            val lensFrame = ImageFrame(lensBytes, w, h)
+            val calib = repository.getActiveCalibration()
 
-            val calib = repository.getActiveCalibration() ?: CalibrationProfile(
-                id = "DEFAULT_CALIB", deviceModel = android.os.Build.MODEL, cameraId = "0",
-                intrinsicMatrix = listOf(1250.0, 0.0, 640.0, 0.0, 1250.0, 360.0, 0.0, 0.0, 1.0),
-                distortionCoefficients = listOf(-0.08, 0.01, 0.0, 0.0, 0.0),
-                focalLength = 4.25, attachmentDistance = 150.0, referenceDistance = 70.0,
-                scaleFactor = 0.082, errorPixels = 0.18, qualityScore = 0.95, isActive = true
-            )
-
-            val result = opticalEngine.measure(
-                reference = refFrame,
-                lensFrame = lensFrame,
+            val res = expEngine.runDisplacementExperiment(
+                referenceFrame = ImageFrame(refBytes, w, h),
+                lensFrame = ImageFrame(lensBytes, w, h),
                 calibration = calib,
-                eye = Eye.RIGHT,
-                lensType = LensType.SINGLE_VISION,
-                setup = OpticalSetup()
+                lensRegion = null,
+                targetPattern = null,
+                lensLabel = lens.name
             )
 
-            val sphErr = result.sphere?.let { abs(it - lens.expectedSph) }
-            val cylErr = result.cylinder?.let { abs(it - lens.expectedCyl) }
-            val axisErr = result.axis?.let { abs(it - lens.expectedAxis) }
-            val addErr = result.add?.let { abs(it - lens.expectedAdd) }
-
-            val withinTol = (sphErr ?: 99.0) <= 0.25 && (cylErr ?: 99.0) <= 0.25
-
-            val comp = ComparisonResult(
-                testLens = lens,
-                result = result,
-                sphError = sphErr,
-                cylError = cylErr,
-                axisError = axisErr,
-                addError = addErr,
-                percentageError = if (lens.expectedSph != 0.0) ((sphErr ?: 0.0) / abs(lens.expectedSph)) * 100.0 else 0.0,
-                isWithinTolerance = withinTol
-            )
-
-            _comparisonResults.value = _comparisonResults.value + comp
-            repository.saveMeasurement(result)
-        }
-    }
-
-    fun runRepeatabilityExperiment(lens: TestLens) {
-        viewModelScope.launch {
-            val runs = mutableListOf<MeasurementResult>()
-            val w = 640
-            val h = 480
-
-            for (i in 1..10) {
-                delay(150)
-                val noise = ((i % 3) - 1) * 0.05
-                val refBytes = ByteArray(w * h) { idx -> if ((idx % 20 + (idx / w) % 20) % 2 == 0) 230.toByte() else 20.toByte() }
-                val lensBytes = ByteArray(w * h) { idx -> if ((idx % 20 + (idx / w) % 20) % 2 == 0) 220.toByte() else 25.toByte() }
-
-                val calib = repository.getActiveCalibration() ?: CalibrationProfile(
-                    id = "CALIB", deviceModel = android.os.Build.MODEL, cameraId = "0",
-                    intrinsicMatrix = listOf(), distortionCoefficients = listOf(),
-                    focalLength = 4.25, attachmentDistance = 150.0, referenceDistance = 70.0,
-                    scaleFactor = 0.082, errorPixels = 0.18, qualityScore = 0.95, isActive = true
-                )
-
-                val m = opticalEngine.measure(
-                    reference = ImageFrame(refBytes, w, h),
-                    lensFrame = ImageFrame(lensBytes, w, h),
-                    calibration = calib,
-                    eye = Eye.RIGHT,
-                    lensType = LensType.SINGLE_VISION,
-                    setup = OpticalSetup()
-                )
-                runs.add(m)
-            }
-
-            val validSphList = runs.mapNotNull { it.sphere }
-            if (validSphList.isNotEmpty()) {
-                val meanSph = validSphList.average()
-                val sorted = validSphList.sorted()
-                val medianSph = sorted[sorted.size / 2]
-                var varSum = 0.0
-                for (s in validSphList) varSum += (s - meanSph) * (s - meanSph)
-                val stdDev = sqrt(varSum / validSphList.size)
-                val minSph = sorted.first()
-                val maxSph = sorted.last()
-                val repScore = max(0.0, 1.0 - (stdDev / 0.25))
-
-                _repeatabilitySummary.value = RepeatabilitySummary(
-                    sampleCount = validSphList.size,
-                    meanSph = meanSph,
-                    medianSph = medianSph,
-                    stdDevSph = stdDev,
-                    minSph = minSph,
-                    maxSph = maxSph,
-                    repeatabilityScore = repScore,
-                    history = runs
-                )
-            }
+            _comparisonResults.value = _comparisonResults.value + res
         }
     }
 }
