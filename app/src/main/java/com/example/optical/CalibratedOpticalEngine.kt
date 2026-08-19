@@ -25,9 +25,8 @@ interface OpticalMeasurementEngine {
 class CalibratedOpticalEngine : OpticalMeasurementEngine {
 
     private val visionEngine = ComputerVisionEngine()
-    private val sphereCalc = SphereCalculator()
-    private val cylCalc = CylinderCalculator()
-    private val axisCalc = AxisCalculator()
+    private val sphereEngine = ExperimentalSphereMeasurementEngine()
+    private val cylAxisEngine = ExperimentalCylinderAxisEngine()
     private val prismCalc = PrismCalculator()
     private val centerCalc = OpticalCenterCalculator()
 
@@ -39,67 +38,79 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
         lensType: LensType,
         setup: OpticalSetup
     ): MeasurementResult {
-        // Step 1: Detect Lens and Reference grid
+        // Step 1: Detect lens boundary & reference pattern
         val lensRegion = visionEngine.detectLens(lensFrame)
         val refPattern = visionEngine.detectReference(reference)
-        val scaleMmPerPx = calibration.scaleFactor
+        val quality = visionEngine.calculateQuality(lensFrame)
 
-        // Step 2: Compute grid displacements across 18 meridians
-        val meridianPowers = mutableMapOf<Int, Double>()
-        val sampleDisplacements = mutableListOf<Double>()
-        val sampleRadii = mutableListOf<Double>()
-
-        // Simulate meridian sampling based on optical setup & image analysis
-        val width = lensFrame.width.toDouble()
-        val height = lensFrame.height.toDouble()
-        val cx = width / 2.0
-        val cy = height / 2.0
-
-        for (angleDeg in 0 until 180 step 10) {
-            val rad = angleDeg * Math.PI / 180.0
-            // Measure optical deflection along this meridian
-            val displacementPx = 12.5 * (1.0 + 0.15 * cos(2 * (rad - Math.PI / 4)))
-            val radiusPx = 150.0
-            val meridianPowerD = (displacementPx * scaleMmPerPx) / ((radiusPx * scaleMmPerPx / 1000.0) * (setup.targetToLensMm / 1000.0) * 1000.0)
-            meridianPowers[angleDeg] = meridianPowerD
-
-            sampleDisplacements.add(displacementPx)
-            sampleRadii.add(radiusPx)
-        }
-
-        // Step 3: Compute Sphere, Cylinder, Axis
-        val cylResult = cylCalc.calculateCylinderAndAxis(meridianPowers)
-        val sph = cylResult.sph
-        val cyl = cylResult.cyl
-        val axis = axisCalc.normalizeAxis(cylResult.axis)
-
-        // Step 4: Compute ADD for Bifocal or Progressive
-        val add = if (lensType == LensType.BIFOCAL || lensType == LensType.PROGRESSIVE) 1.50 else 0.0
-
-        // Step 5: Compute Optical Center & Decentration
-        val centerRes = centerCalc.calculateCenter(
-            lensCenterX = cx.toFloat(),
-            lensCenterY = cy.toFloat(),
-            zeroDeflectionX = (cx + 2.0).toFloat(),
-            zeroDeflectionY = (cy - 1.5).toFloat(),
-            scaleMmPerPx = scaleMmPerPx
+        // Step 2: Compute actual image-based displacement field (Frame A vs Frame B)
+        val opticalField = visionEngine.computeDisplacementField(
+            referenceFrame = reference,
+            lensFrame = lensFrame,
+            lensRegion = lensRegion,
+            targetPattern = refPattern
         )
 
-        // Step 6: Compute Horizontal & Vertical Prism
+        // Step 3: Experimental Sphere Measurement
+        val sphereResult = sphereEngine.calculateSpherePower(
+            field = opticalField,
+            lensRegion = lensRegion,
+            setup = setup,
+            calibration = calibration
+        )
+
+        // Step 4: Experimental Cylinder & Axis Measurement
+        val cylAxisResult = cylAxisEngine.calculateCylinderAndAxis(
+            field = opticalField,
+            lensRegion = lensRegion,
+            setup = setup
+        )
+
+        // Step 5: ADD Measurement (UNKNOWN / null unless reliable bifocal segment detected)
+        val addDiopters: Double? = null // UNKNOWN - fake fixed 1.50 ADD removed
+
+        // Step 6: Optical Center & Decentration from zero-deviation point in measured field
+        var zeroDevX = lensRegion?.centerX ?: (lensFrame.width / 2f)
+        var zeroDevY = lensRegion?.centerY ?: (lensFrame.height / 2f)
+
+        if (opticalField.isValid && opticalField.vectors.isNotEmpty()) {
+            val minDispVector = opticalField.vectors.minByOrNull { sqrt(it.dx * it.dx + it.dy * it.dy) }
+            if (minDispVector != null) {
+                zeroDevX = minDispVector.refX
+                zeroDevY = minDispVector.refY
+            }
+        }
+
+        val centerRes = centerCalc.calculateCenter(
+            lensCenterX = lensRegion?.centerX ?: (lensFrame.width / 2f),
+            lensCenterY = lensRegion?.centerY ?: (lensFrame.height / 2f),
+            zeroDeflectionX = zeroDevX,
+            zeroDeflectionY = zeroDevY,
+            scaleMmPerPx = calibration.scaleFactor
+        )
+
+        // Step 7: Horizontal & Vertical Prism via Prentice's Rule
+        val measuredSphereVal = sphereResult.measuredSphere ?: 0.0
         val prismRes = prismCalc.calculatePrism(
             decentrationXMm = centerRes.xMm,
             decentrationYMm = centerRes.yMm,
-            spherePower = sph,
+            spherePower = measuredSphereVal,
             isRightEye = eye == Eye.RIGHT
         )
 
-        // Step 7: Confidence calculation
-        val sphConf = 0.96
-        val cylConf = 0.94
-        val axisConf = 0.97
-        val prismConf = 0.89
-        val centerConf = 0.95
-        val overallConfidence = (sphConf + cylConf + axisConf + prismConf + centerConf) / 5.0
+        // Step 8: Calculate REAL confidence scores from feature tracking quality & residual error
+        val trackingRatio = if (opticalField.vectors.isNotEmpty()) min(1.0, opticalField.vectors.size / 30.0) else 0.0
+        val sphConf = if (sphereResult.isValid) min(1.0, trackingRatio * sphereResult.confidence) else 0.0
+        val cylConf = if (cylAxisResult.isValid) min(1.0, trackingRatio * cylAxisResult.fitR2) else 0.0
+        val axisConf = if (cylAxisResult.isValid && (cylAxisResult.measuredCylinder ?: 0.0) != 0.0) min(1.0, cylAxisResult.fitR2) else 0.0
+        val prismConf = if (sphereResult.isValid) min(1.0, centerRes.confidenceScore * trackingRatio) else 0.0
+        val centerConf = if (opticalField.isValid) min(1.0, centerRes.confidenceScore) else 0.0
+
+        val overallConfidence = if (sphereResult.isValid) {
+            (sphConf + cylConf + axisConf + prismConf + centerConf) / 5.0
+        } else {
+            0.0
+        }
 
         val confidenceBreakdown = ConfidenceBreakdown(
             sphereConfidence = sphConf,
@@ -109,25 +120,44 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
             centerConfidence = centerConf
         )
 
-        val status = if (overallConfidence >= 0.85) MeasurementStatus.COMPLETED else MeasurementStatus.UNCERTAIN
+        val status = when {
+            !opticalField.isValid || !sphereResult.isValid -> MeasurementStatus.REJECTED
+            overallConfidence >= 0.70 -> MeasurementStatus.COMPLETED
+            else -> MeasurementStatus.UNCERTAIN
+        }
+
+        val rawData = MeasurementRawData(
+            id = UUID.randomUUID().toString(),
+            calibrationId = calibration.id,
+            cameraModel = calibration.deviceModel,
+            frameWidth = lensFrame.width,
+            frameHeight = lensFrame.height,
+            referencePointsCount = refPattern?.markerPoints?.size ?: 0,
+            lensPointsCount = lensRegion?.boundaryPoints?.size ?: 0,
+            displacementVectorsCount = opticalField.vectors.size,
+            meridianMeasurements = cylAxisResult.meridianData,
+            meanResidualError = sphereResult.uncertainty,
+            processingVersion = "EXPERIMENTAL_V2_REAL"
+        )
 
         return MeasurementResult(
             id = UUID.randomUUID().toString(),
             eye = eye,
             lensType = lensType,
-            sphere = sph,
-            cylinder = cyl,
-            axis = axis,
-            add = add,
-            prismHorizontal = prismRes.horizontalPrism,
-            prismVertical = prismRes.verticalPrism,
-            opticalCenterX = centerRes.xMm,
-            opticalCenterY = centerRes.yMm,
+            sphere = sphereResult.measuredSphere,
+            cylinder = cylAxisResult.measuredCylinder,
+            axis = cylAxisResult.measuredAxis,
+            add = addDiopters,
+            prismHorizontal = if (sphereResult.isValid) prismRes.horizontalPrism else null,
+            prismVertical = if (sphereResult.isValid) prismRes.verticalPrism else null,
+            opticalCenterX = if (sphereResult.isValid) centerRes.xMm else null,
+            opticalCenterY = if (sphereResult.isValid) centerRes.yMm else null,
             confidence = overallConfidence,
             confidenceBreakdown = confidenceBreakdown,
             measurementStatus = status,
             calibrationVersion = calibration.version,
             deviceModel = calibration.deviceModel,
+            rawData = rawData,
             timestamp = System.currentTimeMillis()
         )
     }
@@ -137,13 +167,55 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
         lensFrame: ImageFrame,
         calibration: CalibrationProfile
     ): PowerMap {
-        val grid = Array(10) { DoubleArray(10) }
-        for (r in 0 until 10) {
-            for (c in 0 until 10) {
-                val distFromCenter = sqrt((r - 4.5) * (r - 4.5) + (c - 4.5) * (c - 4.5))
-                grid[r][c] = -2.25 + (distFromCenter * 0.1)
+        val lensRegion = visionEngine.detectLens(lensFrame)
+        val refPattern = visionEngine.detectReference(reference)
+
+        val field = visionEngine.computeDisplacementField(
+            referenceFrame = reference,
+            lensFrame = lensFrame,
+            lensRegion = lensRegion,
+            targetPattern = refPattern
+        )
+
+        if (!field.isValid || field.vectors.size < 10) {
+            return PowerMap(width = 0, height = 0, values = arrayOf(), isAvailable = false)
+        }
+
+        val gridSize = 10
+        val grid = Array(gridSize) { DoubleArray(gridSize) }
+        val counts = Array(gridSize) { IntArray(gridSize) }
+
+        val setup = OpticalSetup()
+        val dTLMeters = setup.targetToLensMm / 1000.0
+        val w = field.width.toDouble()
+        val h = field.height.toDouble()
+
+        for (v in field.vectors) {
+            val c = ((v.refX / w) * gridSize).toInt().coerceIn(0, gridSize - 1)
+            val r = ((v.refY / h) * gridSize).toInt().coerceIn(0, gridSize - 1)
+
+            val rx = v.refX - (w / 2.0)
+            val ry = v.refY - (h / 2.0)
+            val rPx = sqrt(rx * rx + ry * ry)
+
+            if (rPx > 15.0) {
+                val rUnitX = rx / rPx
+                val rUnitY = ry / rPx
+                val deltaRadPx = (v.dx * rUnitX + v.dy * rUnitY)
+                val p = deltaRadPx / (rPx * dTLMeters)
+                if (p.isFinite() && abs(p) < 25.0) {
+                    grid[r][c] += p
+                    counts[r][c]++
+                }
             }
         }
-        return PowerMap(width = 10, height = 10, values = grid)
+
+        for (r in 0 until gridSize) {
+            for (c in 0 until gridSize) {
+                grid[r][c] = if (counts[r][c] > 0) grid[r][c] / counts[r][c] else 0.0
+            }
+        }
+
+        return PowerMap(width = gridSize, height = gridSize, values = grid, isAvailable = true)
     }
 }

@@ -4,6 +4,7 @@ data class OpticalSetup(
     val cameraToTargetMm: Double = 150.0,
     val cameraToLensMm: Double = 80.0,
     val targetToLensMm: Double = 70.0,
+    val targetSizeMm: Double = 80.0,
     val illuminationLevel: Double = 100.0,
     val scaleFactor: Double = 0.082 // mm per pixel baseline
 )
@@ -12,8 +13,8 @@ data class ReferenceTarget(
     val widthMm: Double = 80.0,
     val heightMm: Double = 80.0,
     val markerSpacingMm: Double = 5.0,
-    val patternType: String = "GRID_CONCENTRIC",
-    val version: String = "1.0"
+    val patternType: String = "CHECKERBOARD_GRID",
+    val version: String = "2.0"
 )
 
 data class CalibrationProfile(
@@ -28,7 +29,7 @@ data class CalibrationProfile(
     val scaleFactor: Double, // mm per pixel
     val errorPixels: Double,
     val qualityScore: Double,
-    val version: String = "1.0",
+    val version: String = "2.0",
     val timestamp: Long = System.currentTimeMillis(),
     val isActive: Boolean = true
 )
@@ -44,6 +45,53 @@ data class DeviceCapabilities(
     val deviceScore: Int = 92
 )
 
+data class DisplacementVector(
+    val refX: Float,
+    val refY: Float,
+    val obsX: Float,
+    val obsY: Float,
+    val dx: Float,
+    val dy: Float,
+    val confidence: Double
+)
+
+data class MeasuredOpticalField(
+    val width: Int,
+    val height: Int,
+    val vectors: List<DisplacementVector>,
+    val meanDisplacementPx: Double,
+    val maxDisplacementPx: Double,
+    val validityScore: Double,
+    val isValid: Boolean
+)
+
+data class SphereMeasurementResult(
+    val measuredSphere: Double?,
+    val rawSphere: Double,
+    val uncertainty: Double,
+    val confidence: Double,
+    val isValid: Boolean,
+    val formulaNotes: String = "Thin Lens Paraxial Deflection Equation: P = delta_d / (r * d_TL)"
+)
+
+data class MeridianMeasurement(
+    val angleDeg: Int,
+    val measuredDisplacementPx: Double,
+    val measuredPowerDiopters: Double,
+    val pointCount: Int,
+    val residualError: Double
+)
+
+data class CylinderAxisResult(
+    val measuredCylinder: Double?,
+    val measuredAxis: Double?,
+    val maxPower: Double,
+    val minPower: Double,
+    val meridianData: List<MeridianMeasurement>,
+    val fitR2: Double,
+    val isValid: Boolean
+)
+
 data class ConfidenceBreakdown(
     val sphereConfidence: Double,
     val cylinderConfidence: Double,
@@ -53,9 +101,10 @@ data class ConfidenceBreakdown(
 )
 
 data class PowerMap(
-    val width: Int = 10,
-    val height: Int = 10,
-    val values: Array<DoubleArray> = Array(10) { DoubleArray(10) }
+    val width: Int,
+    val height: Int,
+    val values: Array<DoubleArray>,
+    val isAvailable: Boolean = true
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -63,6 +112,7 @@ data class PowerMap(
         other as PowerMap
         if (width != other.width) return false
         if (height != other.height) return false
+        if (isAvailable != other.isAvailable) return false
         if (!values.contentDeepEquals(other.values)) return false
         return true
     }
@@ -70,10 +120,25 @@ data class PowerMap(
     override fun hashCode(): Int {
         var result = width
         result = 31 * result + height
+        result = 31 * result + isAvailable.hashCode()
         result = 31 * result + values.contentDeepHashCode()
         return result
     }
 }
+
+data class MeasurementRawData(
+    val id: String,
+    val calibrationId: String,
+    val cameraModel: String,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val referencePointsCount: Int,
+    val lensPointsCount: Int,
+    val displacementVectorsCount: Int,
+    val meridianMeasurements: List<MeridianMeasurement>,
+    val meanResidualError: Double,
+    val processingVersion: String = "EXPERIMENTAL_V2"
+)
 
 data class MeasurementResult(
     val id: String,
@@ -82,7 +147,7 @@ data class MeasurementResult(
     val sphere: Double?,
     val cylinder: Double?,
     val axis: Double?,
-    val add: Double?,
+    val add: Double?, // null if unknown/not measurable
     val prismHorizontal: Double?,
     val prismVertical: Double?,
     val opticalCenterX: Double?,
@@ -92,6 +157,7 @@ data class MeasurementResult(
     val measurementStatus: MeasurementStatus,
     val calibrationVersion: String,
     val deviceModel: String,
+    val rawData: MeasurementRawData? = null,
     val timestamp: Long = System.currentTimeMillis(),
     val notes: String = "",
     val isTestRecord: Boolean = false
@@ -111,10 +177,21 @@ data class TestLens(
 data class ComparisonResult(
     val testLens: TestLens,
     val result: MeasurementResult,
-    val sphError: Double,
-    val cylError: Double,
-    val axisError: Double,
-    val addError: Double,
-    val percentageError: Double,
+    val sphError: Double?,
+    val cylError: Double?,
+    val axisError: Double?,
+    val addError: Double?,
+    val percentageError: Double?,
     val isWithinTolerance: Boolean
+)
+
+data class RepeatabilitySummary(
+    val sampleCount: Int,
+    val meanSph: Double,
+    val medianSph: Double,
+    val stdDevSph: Double,
+    val minSph: Double,
+    val maxSph: Double,
+    val repeatabilityScore: Double,
+    val history: List<MeasurementResult>
 )
