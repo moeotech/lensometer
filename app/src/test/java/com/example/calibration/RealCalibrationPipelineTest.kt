@@ -1,8 +1,6 @@
 package com.example.calibration
 
-import com.example.models.ImageFrame
-import com.example.models.OpticalSetup
-import com.example.models.ReferenceTarget
+import com.example.models.*
 import com.example.optical.DisplacementExperimentEngine
 import org.junit.Assert.*
 import org.junit.Before
@@ -143,10 +141,27 @@ class RealCalibrationPipelineTest {
             rotationDeg = 0.0
         )
 
+        val calibration = CalibrationProfile(
+            id = "CALIB_TEST_001",
+            deviceModel = "Test_Camera",
+            cameraId = "0",
+            intrinsicMatrix = listOf(800.0, 0.0, 320.0, 0.0, 800.0, 240.0, 0.0, 0.0, 1.0),
+            distortionCoefficients = listOf(0.1, -0.05, 0.0, 0.0, 0.01),
+            focalLength = 800.0,
+            cameraToLensMm = 150.0,
+            lensToTargetMm = 250.0,
+            cameraToTargetMm = 400.0,
+            squareSizeMm = 10.0,
+            scaleFactor = 0.082,
+            errorPixels = 0.35,
+            qualityScore = 0.95,
+            detectedCornerCount = 54
+        )
+
         val result = experimentEngine.runDisplacementExperiment(
             referenceFrame = frameA,
             lensFrame = frameB,
-            calibration = null,
+            calibration = calibration,
             lensRegion = null,
             targetPattern = null,
             lensLabel = "TEST_DISPLACEMENT_LENS"

@@ -82,68 +82,125 @@ data class DeviceCapabilities(
     val deviceScore: Int = 92
 )
 
+data class ReferencePrescription(
+    val sphere: Double = 0.0,
+    val cylinder: Double = 0.0,
+    val axis: Double = 0.0,
+    val add: Double = 0.0
+)
+
 data class DisplacementVector(
+    val pointId: Int = 0,
     val refX: Float,
     val refY: Float,
     val obsX: Float,
     val obsY: Float,
-    val dx: Float,
-    val dy: Float,
+    val dx: Float = obsX - refX,
+    val dy: Float = obsY - refY,
     val magnitude: Float = kotlin.math.sqrt(dx * dx + dy * dy),
-    val angleDegrees: Float = (Math.atan2(dy.toDouble(), dx.toDouble()) * 180.0 / Math.PI).toFloat(),
+    val angleRadians: Float = Math.atan2(dy.toDouble(), dx.toDouble()).toFloat(),
+    val angleDegrees: Float = (angleRadians * 180.0 / Math.PI).toFloat(),
     val confidence: Double = 0.95,
-    val isValid: Boolean = true
+    val isValid: Boolean = true,
+    val isLowConfidence: Boolean = confidence < 0.50 && isValid
 )
 
 data class MeasuredOpticalField(
     val width: Int,
     val height: Int,
     val vectors: List<DisplacementVector>,
-    val meanDx: Double,
-    val meanDy: Double,
-    val stdDevDx: Double,
-    val stdDevDy: Double,
-    val meanDisplacementPx: Double,
-    val maxDisplacementPx: Double,
-    val minDisplacementPx: Double,
-    val trackingConfidence: Double,
-    val validityScore: Double,
-    val isValid: Boolean
+    val trackedPointsCount: Int = vectors.count { it.isValid },
+    val rejectedPointsCount: Int = vectors.count { !it.isValid },
+    val meanDx: Double = 0.0,
+    val meanDy: Double = 0.0,
+    val stdDevDx: Double = 0.0,
+    val stdDevDy: Double = 0.0,
+    val meanDisplacementPx: Double = 0.0,
+    val medianDisplacementPx: Double = 0.0,
+    val stdDevDisplacementPx: Double = 0.0,
+    val maxDisplacementPx: Double = 0.0,
+    val minDisplacementPx: Double = 0.0,
+    val trackingConfidence: Double = 0.0,
+    val validityScore: Double = 0.0,
+    val isValid: Boolean = true,
+    val statusMessage: String = "VALID"
 )
 
 data class DisplacementExperimentResult(
-    val lensLabel: String,
-    val trackedPointsCount: Int,
-    val meanDx: Double,
-    val meanDy: Double,
-    val stdDevDx: Double,
-    val stdDevDy: Double,
-    val maxDisplacement: Double,
-    val minDisplacement: Double,
-    val meanMagnitude: Double,
-    val trackingConfidence: Double,
-    val opticalDisplacementDetected: Boolean,
+    val experimentId: String = java.util.UUID.randomUUID().toString(),
+    val timestamp: Long = System.currentTimeMillis(),
+    val condition: String = "NO_LENS",
+    val lensLabel: String = "LENS",
+    val referencePrescription: ReferencePrescription? = null,
+    val opticalSetup: OpticalSetup? = null,
+    val calibrationId: String = "",
+    val cameraModel: String = "Android_Camera",
+    val imageWidth: Int = 640,
+    val imageHeight: Int = 480,
+    val trackedPointsCount: Int = 0,
+    val rejectedPointsCount: Int = 0,
+    val meanDx: Double = 0.0,
+    val meanDy: Double = 0.0,
+    val stdDevDx: Double = 0.0,
+    val stdDevDy: Double = 0.0,
+    val meanDisplacementPx: Double = 0.0,
+    val medianDisplacementPx: Double = 0.0,
+    val stdDevDisplacementPx: Double = 0.0,
+    val maxDisplacement: Double = 0.0,
+    val minDisplacement: Double = 0.0,
+    val meanMagnitude: Double = meanDisplacementPx,
+    val trackingConfidence: Double = 0.0,
+    val opticalDisplacementDetected: Boolean = false,
     val field: MeasuredOpticalField,
+    val statusMessage: String = "SUCCESS",
     val notes: String = ""
 )
 
-data class ControlExperimentResult(
-    val noLensResult: DisplacementExperimentResult,
-    val plus2LensResult: DisplacementExperimentResult,
-    val minus2LensResult: DisplacementExperimentResult,
-    val isDisplacementPatternDetected: Boolean,
-    val statusMessage: String
+data class BaselineSummary(
+    val sampleCount: Int,
+    val meanDisplacementPx: Double,
+    val stdDevDisplacementPx: Double,
+    val maxDisplacementPx: Double,
+    val minDisplacementPx: Double,
+    val history: List<DisplacementExperimentResult> = emptyList()
 )
 
 data class RepeatabilitySummary(
+    val condition: String = "LENS",
     val sampleCount: Int,
     val meanDx: Double,
     val meanDy: Double,
     val stdDevDx: Double,
     val stdDevDy: Double,
     val meanMagnitude: Double,
-    val repeatabilityScore: Double,
-    val history: List<DisplacementExperimentResult>
+    val medianMagnitude: Double = meanMagnitude,
+    val stdDevMagnitude: Double = 0.0,
+    val minMagnitude: Double = 0.0,
+    val maxMagnitude: Double = 0.0,
+    val repeatabilityScore: Double = 0.0,
+    val signalToBaselineRatio: Double = 1.0,
+    val history: List<DisplacementExperimentResult> = emptyList()
+)
+
+data class ControlExperimentResult(
+    val noLensBaseline: BaselineSummary,
+    val positiveLensSummary: RepeatabilitySummary,
+    val negativeLensSummary: RepeatabilitySummary,
+    val signalToBaselinePositive: Double,
+    val signalToBaselineNegative: Double,
+    val noLensResult: DisplacementExperimentResult = noLensBaseline.history.lastOrNull() ?: noLensBaseline.history.first(),
+    val plus2LensResult: DisplacementExperimentResult = positiveLensSummary.history.lastOrNull() ?: positiveLensSummary.history.first(),
+    val minus2LensResult: DisplacementExperimentResult = negativeLensSummary.history.lastOrNull() ?: negativeLensSummary.history.first(),
+    val isDisplacementPatternDetected: Boolean = true,
+    val statusMessage: String = ""
+)
+
+data class RawImageDebugData(
+    val referenceFrame: ImageFrame? = null,
+    val lensFrame: ImageFrame? = null,
+    val undistortedReferenceFrame: ImageFrame? = null,
+    val undistortedLensFrame: ImageFrame? = null,
+    val isDeveloperModeEnabled: Boolean = true
 )
 
 data class ConfidenceBreakdown(

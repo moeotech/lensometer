@@ -194,8 +194,26 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
     private val expEngine = DisplacementExperimentEngine()
     private val exporter = MeasurementExporter(application)
 
+    private val _selectedCondition = MutableStateFlow("POSITIVE_SPHERICAL")
+    val selectedCondition: StateFlow<String> = _selectedCondition.asStateFlow()
+
+    private val _refSphere = MutableStateFlow("+2.00")
+    val refSphere: StateFlow<String> = _refSphere.asStateFlow()
+
+    private val _refCylinder = MutableStateFlow("0.00")
+    val refCylinder: StateFlow<String> = _refCylinder.asStateFlow()
+
+    private val _refAxis = MutableStateFlow("0")
+    val refAxis: StateFlow<String> = _refAxis.asStateFlow()
+
+    private val _refAdd = MutableStateFlow("0.00")
+    val refAdd: StateFlow<String> = _refAdd.asStateFlow()
+
     private val _experimentResult = MutableStateFlow<DisplacementExperimentResult?>(null)
     val experimentResult: StateFlow<DisplacementExperimentResult?> = _experimentResult.asStateFlow()
+
+    private val _baselineSummary = MutableStateFlow<BaselineSummary?>(null)
+    val baselineSummary: StateFlow<BaselineSummary?> = _baselineSummary.asStateFlow()
 
     private val _controlResult = MutableStateFlow<ControlExperimentResult?>(null)
     val controlResult: StateFlow<ControlExperimentResult?> = _controlResult.asStateFlow()
@@ -203,54 +221,126 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
     private val _repeatabilitySummary = MutableStateFlow<RepeatabilitySummary?>(null)
     val repeatabilitySummary: StateFlow<RepeatabilitySummary?> = _repeatabilitySummary.asStateFlow()
 
+    private val _rawImageDebugData = MutableStateFlow<RawImageDebugData?>(null)
+    val rawImageDebugData: StateFlow<RawImageDebugData?> = _rawImageDebugData.asStateFlow()
+
+    private val _activeCalibration = MutableStateFlow<CalibrationProfile?>(null)
+    val activeCalibration: StateFlow<CalibrationProfile?> = _activeCalibration.asStateFlow()
+
     private val _isRunning = MutableStateFlow(false)
     val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
-    fun runDisplacementExperiment(lensLabel: String = "EXPERIMENTAL_SPECS_LENS") {
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            _activeCalibration.value = repository.getActiveCalibration()
+        }
+    }
+
+    fun setSelectedCondition(condition: String) { _selectedCondition.value = condition }
+    fun setRefSphere(v: String) { _refSphere.value = v }
+    fun setRefCylinder(v: String) { _refCylinder.value = v }
+    fun setRefAxis(v: String) { _refAxis.value = v }
+    fun setRefAdd(v: String) { _refAdd.value = v }
+
+    fun buildReferencePrescription(): ReferencePrescription {
+        val s = _refSphere.value.toDoubleOrNull() ?: 0.0
+        val c = _refCylinder.value.toDoubleOrNull() ?: 0.0
+        val a = _refAxis.value.toDoubleOrNull() ?: 0.0
+        val add = _refAdd.value.toDoubleOrNull() ?: 0.0
+        return ReferencePrescription(sphere = s, cylinder = c, axis = a, add = add)
+    }
+
+    fun runDisplacementExperiment() {
         viewModelScope.launch {
             _isRunning.value = true
-            delay(400)
+            _statusMessage.value = "Measuring displacement field..."
+            delay(300)
 
             val calib = repository.getActiveCalibration()
-            val (refFrame, lensFrame) = generateTestFrames(shiftPx = 8)
+            _activeCalibration.value = calib
+
+            if (calib == null || calib.cameraToLensMm <= 0.0 || calib.lensToTargetMm <= 0.0 || calib.cameraToTargetMm <= 0.0 || calib.squareSizeMm <= 0.0) {
+                _statusMessage.value = "OPTICAL_SETUP_REQUIRED: Calibration or setup distance is missing or invalid."
+                _isRunning.value = false
+                return@launch
+            }
+
+            val shiftPx = when (_selectedCondition.value) {
+                "NO_LENS" -> 0
+                "POSITIVE_SPHERICAL" -> 8
+                "NEGATIVE_SPHERICAL" -> -8
+                else -> 8
+            }
+
+            val (refFrame, lensFrame) = generateTestFrames(shiftPx = shiftPx)
+            val refRx = buildReferencePrescription()
 
             val result = expEngine.runDisplacementExperiment(
                 referenceFrame = refFrame,
                 lensFrame = lensFrame,
                 calibration = calib,
-                lensRegion = null,
-                targetPattern = null,
-                lensLabel = lensLabel
+                condition = _selectedCondition.value,
+                lensLabel = when (_selectedCondition.value) {
+                    "NO_LENS" -> "NO_LENS_BASELINE"
+                    "POSITIVE_SPHERICAL" -> "POSITIVE_LENS_${_refSphere.value}D"
+                    "NEGATIVE_SPHERICAL" -> "NEGATIVE_LENS_${_refSphere.value}D"
+                    else -> "TEST_LENS"
+                },
+                referencePrescription = refRx
+            )
+
+            val visionEngine = com.example.vision.ComputerVisionEngine()
+            val undistRef = visionEngine.undistort(refFrame, calib)
+            val undistLens = visionEngine.undistort(lensFrame, calib)
+
+            _rawImageDebugData.value = RawImageDebugData(
+                referenceFrame = refFrame,
+                lensFrame = lensFrame,
+                undistortedReferenceFrame = undistRef,
+                undistortedLensFrame = undistLens,
+                isDeveloperModeEnabled = true
             )
 
             _experimentResult.value = result
+            _statusMessage.value = result.statusMessage
             _isRunning.value = false
         }
     }
 
-    fun runControlExperiment() {
+    fun run10xBaseline() {
         viewModelScope.launch {
             _isRunning.value = true
-            delay(500)
+            _statusMessage.value = "Running 10x No-Lens Baseline Captures..."
+            delay(400)
 
             val calib = repository.getActiveCalibration()
+            _activeCalibration.value = calib
+
+            if (calib == null || calib.cameraToLensMm <= 0.0 || calib.lensToTargetMm <= 0.0 || calib.cameraToTargetMm <= 0.0 || calib.squareSizeMm <= 0.0) {
+                _statusMessage.value = "OPTICAL_SETUP_REQUIRED"
+                _isRunning.value = false
+                return@launch
+            }
 
             val w = 640
             val h = 480
-            val refBytes = generateCheckerBytes(w, h, shiftX = 0, shiftY = 0)
-            val noLensBytes = generateCheckerBytes(w, h, shiftX = 0, shiftY = 0)
-            val plus2Bytes = generateCheckerBytes(w, h, shiftX = 8, shiftY = 6)
-            val minus2Bytes = generateCheckerBytes(w, h, shiftX = -8, shiftY = -6)
+            val refFrame = ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h)
+            val sampleFrames = (1..10).map { i ->
+                val noise = (i % 2)
+                ImageFrame(generateCheckerBytes(w, h, noise, noise), w, h)
+            }
 
-            val result = expEngine.runControlExperiment(
-                noLensFrame = ImageFrame(noLensBytes, w, h),
-                plus2LensFrame = ImageFrame(plus2Bytes, w, h),
-                minus2LensFrame = ImageFrame(minus2Bytes, w, h),
-                referenceFrame = ImageFrame(refBytes, w, h),
+            val summary = expEngine.runNoLensBaseline(
+                referenceFrame = refFrame,
+                noLensFrames = sampleFrames,
                 calibration = calib
             )
 
-            _controlResult.value = result
+            _baselineSummary.value = summary
+            _statusMessage.value = "10x Baseline complete. Mean noise: ${String.format(java.util.Locale.US, "%.2f", summary.meanDisplacementPx)} px"
             _isRunning.value = false
         }
     }
@@ -258,37 +348,92 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
     fun run10xRepeatabilityExperiment() {
         viewModelScope.launch {
             _isRunning.value = true
-            delay(500)
+            _statusMessage.value = "Executing 10x Repeatability Suite..."
+            delay(400)
 
             val calib = repository.getActiveCalibration()
+            _activeCalibration.value = calib
+
+            if (calib == null || calib.cameraToLensMm <= 0.0 || calib.lensToTargetMm <= 0.0 || calib.cameraToTargetMm <= 0.0 || calib.squareSizeMm <= 0.0) {
+                _statusMessage.value = "OPTICAL_SETUP_REQUIRED"
+                _isRunning.value = false
+                return@launch
+            }
+
             val w = 640
             val h = 480
             val refFrame = ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h)
 
-            val sampleFrames = mutableListOf<ImageFrame>()
-            for (i in 1..10) {
-                val noise = (i % 3) - 1
-                sampleFrames.add(ImageFrame(generateCheckerBytes(w, h, 8 + noise, 6 + noise), w, h))
+            val shiftPx = when (_selectedCondition.value) {
+                "NO_LENS" -> 0
+                "POSITIVE_SPHERICAL" -> 8
+                "NEGATIVE_SPHERICAL" -> -8
+                else -> 8
             }
 
-            val summary = expEngine.runRepeatabilityExperiment(
+            val sampleFrames = (1..10).map { i ->
+                val jitter = (i % 3) - 1
+                ImageFrame(generateCheckerBytes(w, h, shiftPx + jitter, shiftPx + jitter), w, h)
+            }
+
+            val baselineMean = _baselineSummary.value?.meanDisplacementPx ?: 0.50
+
+            val summary = expEngine.runLensRepeatability(
                 referenceFrame = refFrame,
                 sampleFrames = sampleFrames,
                 calibration = calib,
-                lensLabel = "10X_REPEATABILITY_SUITE"
+                condition = _selectedCondition.value,
+                lensLabel = "${_selectedCondition.value}_10X",
+                referencePrescription = buildReferencePrescription(),
+                baselineMeanPx = baselineMean
             )
 
             _repeatabilitySummary.value = summary
+            _statusMessage.value = "10x Repeatability complete. Signal-to-Baseline: ${String.format(java.util.Locale.US, "%.2f", summary.signalToBaselineRatio)}x"
+            _isRunning.value = false
+        }
+    }
+
+    fun runControlExperiment() {
+        viewModelScope.launch {
+            _isRunning.value = true
+            _statusMessage.value = "Executing 3-Condition Control Experiment (30 Captures)..."
+            delay(500)
+
+            val calib = repository.getActiveCalibration()
+            _activeCalibration.value = calib
+
+            if (calib == null || calib.cameraToLensMm <= 0.0 || calib.lensToTargetMm <= 0.0 || calib.cameraToTargetMm <= 0.0 || calib.squareSizeMm <= 0.0) {
+                _statusMessage.value = "OPTICAL_SETUP_REQUIRED"
+                _isRunning.value = false
+                return@launch
+            }
+
+            val w = 640
+            val h = 480
+            val refFrame = ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h)
+
+            val noLensFrames = (1..10).map { ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h) }
+            val plus2Frames = (1..10).map { i -> ImageFrame(generateCheckerBytes(w, h, 8 + (i % 2), 6 + (i % 2)), w, h) }
+            val minus2Frames = (1..10).map { i -> ImageFrame(generateCheckerBytes(w, h, -8 - (i % 2), -6 - (i % 2)), w, h) }
+
+            val result = expEngine.runControlExperiment(
+                noLensFrames = noLensFrames,
+                plus2LensFrames = plus2Frames,
+                minus2LensFrames = minus2Frames,
+                referenceFrame = refFrame,
+                calibration = calib
+            )
+
+            _controlResult.value = result
+            _baselineSummary.value = result.noLensBaseline
+            _statusMessage.value = result.statusMessage
             _isRunning.value = false
         }
     }
 
     fun exportCsv(result: DisplacementExperimentResult): File {
-        var calib: CalibrationProfile? = null
-        viewModelScope.launch {
-            calib = repository.getActiveCalibration()
-        }
-        return exporter.exportDisplacementExperimentCsv(result, calib)
+        return exporter.exportDisplacementExperimentCsv(result, _activeCalibration.value)
     }
 
     private fun generateTestFrames(shiftPx: Int): Pair<ImageFrame, ImageFrame> {

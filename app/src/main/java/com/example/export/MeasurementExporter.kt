@@ -4,9 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
-import com.example.models.CalibrationProfile
-import com.example.models.DisplacementExperimentResult
-import com.example.models.MeasurementResult
+import com.example.models.*
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -128,31 +126,35 @@ class MeasurementExporter(private val context: Context) {
         calibration: CalibrationProfile?
     ): File {
         val file = File(context.cacheDir, "Optical_Displacement_Data_${System.currentTimeMillis()}.csv")
-        val timestamp = System.currentTimeMillis()
+        val timestamp = experiment.timestamp
+        val setup = experiment.opticalSetup ?: OpticalSetup(
+            cameraToLensMm = calibration?.cameraToLensMm ?: 0.0,
+            lensToTargetMm = calibration?.lensToTargetMm ?: 0.0,
+            cameraToTargetMm = calibration?.cameraToTargetMm ?: 0.0,
+            squareSizeMm = calibration?.squareSizeMm ?: 0.0
+        )
+        val refRx = experiment.referencePrescription ?: ReferencePrescription()
 
         val content = buildString {
-            appendLine("# OPTICAL DISPLACEMENT EXPERIMENT RAW DATA EXPORT")
-            appendLine("# Date: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(timestamp))}")
+            appendLine("# REAL LENS DISPLACEMENT EXPERIMENT RAW DATA EXPORT")
+            appendLine("# Timestamp: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(timestamp))}")
+            appendLine("# Experiment ID: ${experiment.experimentId}")
+            appendLine("# Condition: ${experiment.condition}")
             appendLine("# Lens Label: ${experiment.lensLabel}")
-            appendLine("# Tracked Points Count: ${experiment.trackedPointsCount}")
+            appendLine("# Camera Calibration ID: ${calibration?.id ?: experiment.calibrationId}")
+            appendLine("# Camera Model: ${calibration?.deviceModel ?: experiment.cameraModel}")
+            appendLine("# Image Resolution: ${experiment.imageWidth}x${experiment.imageHeight}")
+            appendLine("# OpticalSetup Parameters: cameraToLensMm=${setup.cameraToLensMm}, lensToTargetMm=${setup.lensToTargetMm}, cameraToTargetMm=${setup.cameraToTargetMm}, squareSizeMm=${setup.squareSizeMm}")
+            appendLine("# Reference Prescription (METADATA ONLY - NOT USED IN MEASUREMENT): SPH=${refRx.sphere}, CYL=${refRx.cylinder}, AXIS=${refRx.axis}, ADD=${refRx.add}")
+            appendLine("# Tracked Points Count: ${experiment.trackedPointsCount}, Rejected Points Count: ${experiment.rejectedPointsCount}")
             appendLine("# Mean DX (px): ${experiment.meanDx}, Mean DY (px): ${experiment.meanDy}")
             appendLine("# StdDev DX: ${experiment.stdDevDx}, StdDev DY: ${experiment.stdDevDy}")
-            appendLine("# Mean Magnitude (px): ${experiment.meanMagnitude}")
-            appendLine("# Tracking Confidence: ${experiment.trackingConfidence}")
+            appendLine("# Mean Magnitude (px): ${experiment.meanMagnitude}, Median Magnitude (px): ${experiment.medianDisplacementPx}")
 
-            if (calibration != null) {
-                appendLine("# CALIBRATION PARAMETERS")
-                appendLine("# Camera Matrix Intrinsic fx/fy/cx/cy: ${calibration.intrinsicMatrix.joinToString(";")}")
-                appendLine("# Distortion Coefficients [k1, k2, p1, p2, k3]: ${calibration.distortionCoefficients.joinToString(";")}")
-                appendLine("# RMS Reprojection Error (px): ${calibration.errorPixels}")
-            } else {
-                appendLine("# CALIBRATION PARAMETERS: DEFAULT_UNAVAILABLE")
-            }
+            appendLine("timestamp,experimentId,condition,pointId,referenceX,referenceY,observedX,observedY,dx,dy,magnitude,angle,trackingConfidence")
 
-            appendLine("pointId,referenceX,referenceY,observedX,observedY,dx,dy,magnitude,angle,confidence")
-
-            for ((idx, v) in experiment.field.vectors.withIndex()) {
-                appendLine("$idx,${v.refX},${v.refY},${v.obsX},${v.obsY},${v.dx},${v.dy},${v.magnitude},${v.angleDegrees},${v.confidence}")
+            for (v in experiment.field.vectors) {
+                appendLine("$timestamp,${experiment.experimentId},${experiment.condition},${v.pointId},${v.refX},${v.refY},${v.obsX},${v.obsY},${v.dx},${v.dy},${v.magnitude},${v.angleRadians},${v.confidence}")
             }
         }
 

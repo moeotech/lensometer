@@ -69,6 +69,7 @@ class ComputerVisionEngine : ImageProcessor {
                         dst[dstIdx] = src[srcIdx]
                         if (u + 1 < w) dst[dstIdx + 1] = src[srcIdx]
                         if (v + 1 < h) dst[(v + 1) * w + u] = src[srcIdx]
+                        if (u + 1 < w && v + 1 < h) dst[(v + 1) * w + u + 1] = src[srcIdx]
                     }
                 }
             }
@@ -226,14 +227,27 @@ class ComputerVisionEngine : ImageProcessor {
         lensRegion: LensRegion?,
         targetPattern: ReferencePattern?
     ): MeasuredOpticalField {
-        // Step 1: Undistort reference (Frame A) and lens frame (Frame B) using active calibration
-        val refUndistorted = calibration?.let { undistort(referenceFrame, it) } ?: referenceFrame
-        val lensUndistorted = calibration?.let { undistort(lensFrame, it) } ?: lensFrame
-
         val w = lensFrame.width
         val h = lensFrame.height
 
-        // Step 2: Detect checkerboard corners in Frame A and Frame B
+        // Step 1: Validate OpticalSetup / Calibration
+        if (calibration == null || calibration.cameraToLensMm <= 0.0 || calibration.lensToTargetMm <= 0.0 || calibration.cameraToTargetMm <= 0.0 || calibration.squareSizeMm <= 0.0) {
+            return MeasuredOpticalField(
+                width = w, height = h, vectors = emptyList(),
+                trackedPointsCount = 0, rejectedPointsCount = 0,
+                meanDx = 0.0, meanDy = 0.0, stdDevDx = 0.0, stdDevDy = 0.0,
+                meanDisplacementPx = 0.0, medianDisplacementPx = 0.0, stdDevDisplacementPx = 0.0,
+                maxDisplacementPx = 0.0, minDisplacementPx = 0.0,
+                trackingConfidence = 0.0, validityScore = 0.0, isValid = false,
+                statusMessage = "OPTICAL_SETUP_REQUIRED"
+            )
+        }
+
+        // Step 2: Undistort reference (Frame A) and lens frame (Frame B) using active calibration
+        val refUndistorted = undistort(referenceFrame, calibration)
+        val lensUndistorted = undistort(lensFrame, calibration)
+
+        // Step 3: Detect checkerboard corners in Frame A and Frame B
         val cols = 9
         val rows = 6
 
@@ -251,7 +265,7 @@ class ComputerVisionEngine : ImageProcessor {
 
         val vectors = mutableListOf<DisplacementVector>()
 
-        if (cornersA != null && cornersB != null && cornersA.size == cornersB.size) {
+        if (cornersA != null && cornersB != null && cornersA.size == cornersB.size && cornersA.size >= 8) {
             // Corner-by-corner 1-to-1 registration between Frame A and Frame B
             for (i in cornersA.indices) {
                 val refPt = cornersA[i]
@@ -261,10 +275,14 @@ class ComputerVisionEngine : ImageProcessor {
                 val dy = (obsPt.second - refPt.second).toFloat()
 
                 val mag = sqrt(dx * dx + dy * dy)
-                val conf = if (mag < 50.0) 0.95 else 0.40
+                val isWithinBounds = obsPt.first in 0.0..w.toDouble() && obsPt.second in 0.0..h.toDouble()
+                val isReasonableMag = mag <= 150.0f
+                val isValidVector = isWithinBounds && isReasonableMag
+                val conf = if (isValidVector) (if (mag < 50.0f) 0.95 else 0.70) else 0.10
 
                 vectors.add(
                     DisplacementVector(
+                        pointId = i,
                         refX = refPt.first.toFloat(),
                         refY = refPt.second.toFloat(),
                         obsX = obsPt.first.toFloat(),
@@ -272,7 +290,7 @@ class ComputerVisionEngine : ImageProcessor {
                         dx = dx,
                         dy = dy,
                         confidence = conf,
-                        isValid = true
+                        isValid = isValidVector
                     )
                 )
             }
@@ -284,7 +302,7 @@ class ComputerVisionEngine : ImageProcessor {
             val refData = refUndistorted.data
             val lensData = lensUndistorted.data
 
-            for (pt in refPts) {
+            for ((i, pt) in refPts.withIndex()) {
                 val rx = pt.first
                 val ry = pt.second
 
@@ -315,8 +333,10 @@ class ComputerVisionEngine : ImageProcessor {
                     }
 
                     val conf = max(0.0, min(1.0, 1.0 - (minDiff / 255.0)))
+                    val isValidVector = conf > 0.30
                     vectors.add(
                         DisplacementVector(
+                            pointId = i,
                             refX = rx,
                             refY = ry,
                             obsX = rx + bestDx,
@@ -324,7 +344,7 @@ class ComputerVisionEngine : ImageProcessor {
                             dx = bestDx,
                             dy = bestDy,
                             confidence = conf,
-                            isValid = conf > 0.30
+                            isValid = isValidVector
                         )
                     )
                 }
@@ -333,12 +353,16 @@ class ComputerVisionEngine : ImageProcessor {
 
         val validVectors = vectors.filter { it.isValid }
 
-        if (validVectors.isEmpty()) {
+        if (validVectors.size < 8) {
             return MeasuredOpticalField(
                 width = w, height = h, vectors = vectors,
+                trackedPointsCount = validVectors.size,
+                rejectedPointsCount = vectors.size - validVectors.size,
                 meanDx = 0.0, meanDy = 0.0, stdDevDx = 0.0, stdDevDy = 0.0,
-                meanDisplacementPx = 0.0, maxDisplacementPx = 0.0, minDisplacementPx = 0.0,
-                trackingConfidence = 0.0, validityScore = 0.0, isValid = false
+                meanDisplacementPx = 0.0, medianDisplacementPx = 0.0, stdDevDisplacementPx = 0.0,
+                maxDisplacementPx = 0.0, minDisplacementPx = 0.0,
+                trackingConfidence = 0.0, validityScore = 0.0, isValid = false,
+                statusMessage = "INSUFFICIENT_VALID_FEATURES"
             )
         }
 
@@ -360,26 +384,44 @@ class ComputerVisionEngine : ImageProcessor {
         val stdDevDy = sqrt(varDy / dyList.size)
 
         val meanDisp = magList.average()
-        val maxDisp = magList.maxOrNull() ?: 0.0
-        val minDisp = magList.minOrNull() ?: 0.0
+        val sortedMags = magList.sorted()
+        val mid = sortedMags.size / 2
+        val medianDisp = if (sortedMags.size % 2 == 1) sortedMags[mid] else (sortedMags[mid - 1] + sortedMags[mid]) / 2.0
+
+        var varMag = 0.0
+        for (m in magList) {
+            varMag += (m - meanDisp) * (m - meanDisp)
+        }
+        val stdDevMag = sqrt(varMag / magList.size)
+
+        val maxDisp = sortedMags.lastOrNull() ?: 0.0
+        val minDisp = sortedMags.firstOrNull() ?: 0.0
 
         val meanConf = validVectors.map { it.confidence }.average()
         val validityScore = (validVectors.size.toDouble() / max(1, vectors.size).toDouble()).coerceIn(0.0, 1.0)
+
+        val isReliable = meanConf >= 0.20 && stdDevMag <= 40.0
+        val status = if (isReliable) "VALID" else "NO_RELIABLE_OPTICAL_DISPLACEMENT"
 
         return MeasuredOpticalField(
             width = w,
             height = h,
             vectors = vectors,
+            trackedPointsCount = validVectors.size,
+            rejectedPointsCount = vectors.size - validVectors.size,
             meanDx = meanDx,
             meanDy = meanDy,
             stdDevDx = stdDevDx,
             stdDevDy = stdDevDy,
             meanDisplacementPx = meanDisp,
+            medianDisplacementPx = medianDisp,
+            stdDevDisplacementPx = stdDevMag,
             maxDisplacementPx = maxDisp,
             minDisplacementPx = minDisp,
             trackingConfidence = meanConf,
             validityScore = validityScore,
-            isValid = validityScore >= 0.20 && validVectors.size >= 8
+            isValid = isReliable,
+            statusMessage = status
         )
     }
 }
