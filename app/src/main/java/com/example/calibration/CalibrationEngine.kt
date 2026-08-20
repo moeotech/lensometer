@@ -36,6 +36,19 @@ class CameraCalibrationEngine : CalibrationEngine {
         cameraId: String,
         setup: OpticalSetup?
     ): CalibrationProfile {
+        if (setup == null) {
+            throw IllegalStateException("Calibration failed: OPTICAL_SETUP_REQUIRED - Optical setup parameters must be explicitly provided.")
+        }
+
+        val setupValidation = setup.validate()
+        if (setupValidation != null) {
+            throw IllegalStateException("Calibration failed: OPTICAL_SETUP_REQUIRED - $setupValidation")
+        }
+
+        if (setup.cameraToLensMm <= 0.0 || setup.lensToTargetMm <= 0.0 || setup.cameraToTargetMm <= 0.0 || setup.squareSizeMm <= 0.0) {
+            throw IllegalStateException("Calibration failed: OPTICAL_SETUP_REQUIRED - Dimensions cameraToLensMm, lensToTargetMm, cameraToTargetMm, and squareSizeMm must be explicitly configured and > 0.")
+        }
+
         if (!OpenCVManager.isNativeLoaded()) {
             throw IllegalStateException("Calibration failed: OpenCV native library is not loaded or available on this device.")
         }

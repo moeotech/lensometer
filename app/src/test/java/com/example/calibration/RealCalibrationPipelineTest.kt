@@ -29,6 +29,38 @@ class RealCalibrationPipelineTest {
     }
 
     @Test
+    fun testCalibrationFailsWhenOpticalSetupMissingOrInvalid() {
+        val target = ReferenceTarget(patternCols = 9, patternRows = 6, squareSizeMm = 10.0)
+        val frames = (0 until 12).map { generator.generateFrame(cols = 9, rows = 6, squareSizePx = 30, shiftX = 0.0, shiftY = 0.0, rotationDeg = 0.0) }
+
+        try {
+            calibrationEngine.processCalibration(
+                frames = frames,
+                target = target,
+                deviceModel = "Test_Device",
+                cameraId = "0",
+                setup = null
+            )
+            fail("Expected processCalibration to fail when setup is null.")
+        } catch (e: IllegalStateException) {
+            assertTrue("Message must contain OPTICAL_SETUP_REQUIRED", e.message?.contains("OPTICAL_SETUP_REQUIRED") == true)
+        }
+
+        try {
+            calibrationEngine.processCalibration(
+                frames = frames,
+                target = target,
+                deviceModel = "Test_Device",
+                cameraId = "0",
+                setup = OpticalSetup(cameraToLensMm = -5.0, lensToTargetMm = 70.0, cameraToTargetMm = 65.0)
+            )
+            fail("Expected processCalibration to fail when setup dimensions are invalid.")
+        } catch (e: IllegalStateException) {
+            assertTrue("Message must contain OPTICAL_SETUP_REQUIRED", e.message?.contains("OPTICAL_SETUP_REQUIRED") == true)
+        }
+    }
+
+    @Test
     fun testProductionCalibrationFailsWithoutOpenCVNative() {
         val target = ReferenceTarget(
             patternCols = 9,

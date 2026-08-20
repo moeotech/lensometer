@@ -106,10 +106,13 @@ class OpenCVCalibrationHelper {
         imageHeight: Int,
         deviceModel: String,
         cameraId: String,
-        setup: OpticalSetup? = null
+        setup: OpticalSetup
     ): CalibrationProfile? {
         if (!OpenCVManager.isNativeLoaded()) return null
         if (validFramesCorners.size < 10) return null
+        if (setup.cameraToLensMm <= 0.0 || setup.lensToTargetMm <= 0.0 || setup.cameraToTargetMm <= 0.0 || setup.squareSizeMm <= 0.0) {
+            return null
+        }
 
         return try {
             val objectPointsList = ArrayList<Mat>()
@@ -298,9 +301,9 @@ class OpenCVCalibrationHelper {
             val qualityScore = (1.0 - (rmsReprojectionError / 2.50)).coerceIn(0.0, 1.0)
             val scaleFactor = squareSizeMm / ((fx + fy) / 2.0)
 
-            val camToLens = setup?.cameraToLensMm ?: 80.0
-            val lensToTgt = setup?.lensToTargetMm ?: 70.0
-            val camToTgt = setup?.cameraToTargetMm ?: (camToLens + lensToTgt)
+            val camToLens = setup.cameraToLensMm
+            val lensToTgt = setup.lensToTargetMm
+            val camToTgt = setup.cameraToTargetMm
 
             CalibrationProfile(
                 id = UUID.randomUUID().toString(),
