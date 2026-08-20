@@ -100,7 +100,7 @@ data class DisplacementVector(
     val magnitude: Float = kotlin.math.sqrt(dx * dx + dy * dy),
     val angleRadians: Float = Math.atan2(dy.toDouble(), dx.toDouble()).toFloat(),
     val angleDegrees: Float = (angleRadians * 180.0 / Math.PI).toFloat(),
-    val confidence: Double = 0.95,
+    val confidence: Double = 0.0,
     val isValid: Boolean = true,
     val isLowConfidence: Boolean = confidence < 0.50 && isValid
 )
@@ -151,6 +151,7 @@ data class DisplacementExperimentResult(
     val meanMagnitude: Double = meanDisplacementPx,
     val trackingConfidence: Double = 0.0,
     val opticalDisplacementDetected: Boolean = false,
+    val isDisplacementPatternDetected: Boolean = false,
     val field: MeasuredOpticalField,
     val statusMessage: String = "SUCCESS",
     val notes: String = ""
@@ -162,7 +163,8 @@ data class BaselineSummary(
     val stdDevDisplacementPx: Double,
     val maxDisplacementPx: Double,
     val minDisplacementPx: Double,
-    val history: List<DisplacementExperimentResult> = emptyList()
+    val history: List<DisplacementExperimentResult> = emptyList(),
+    val statusMessage: String = "VALID"
 )
 
 data class RepeatabilitySummary(
@@ -178,8 +180,9 @@ data class RepeatabilitySummary(
     val minMagnitude: Double = 0.0,
     val maxMagnitude: Double = 0.0,
     val repeatabilityScore: Double = 0.0,
-    val signalToBaselineRatio: Double = 1.0,
-    val history: List<DisplacementExperimentResult> = emptyList()
+    val signalToBaselineRatio: Double = 0.0,
+    val history: List<DisplacementExperimentResult> = emptyList(),
+    val statusMessage: String = "VALID"
 )
 
 data class ControlExperimentResult(
@@ -188,10 +191,10 @@ data class ControlExperimentResult(
     val negativeLensSummary: RepeatabilitySummary,
     val signalToBaselinePositive: Double,
     val signalToBaselineNegative: Double,
-    val noLensResult: DisplacementExperimentResult = noLensBaseline.history.lastOrNull() ?: noLensBaseline.history.first(),
-    val plus2LensResult: DisplacementExperimentResult = positiveLensSummary.history.lastOrNull() ?: positiveLensSummary.history.first(),
-    val minus2LensResult: DisplacementExperimentResult = negativeLensSummary.history.lastOrNull() ?: negativeLensSummary.history.first(),
-    val isDisplacementPatternDetected: Boolean = true,
+    val noLensResult: DisplacementExperimentResult? = noLensBaseline.history.lastOrNull(),
+    val plus2LensResult: DisplacementExperimentResult? = positiveLensSummary.history.lastOrNull(),
+    val minus2LensResult: DisplacementExperimentResult? = negativeLensSummary.history.lastOrNull(),
+    val isDisplacementPatternDetected: Boolean = false,
     val statusMessage: String = ""
 )
 

@@ -535,13 +535,21 @@ fun DisplacementResultsCard(
 }
 
 @Composable
-fun ExpRowSummary(label: String, res: DisplacementExperimentResult) {
+fun ExpRowSummary(label: String, res: DisplacementExperimentResult?) {
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, color = TechTextPrimary)
-            Text("Mean Mag: ${String.format(Locale.US, "%.2f", res.meanMagnitude)} px", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = TechBlue)
+            if (res != null) {
+                Text("Mean Mag: ${String.format(Locale.US, "%.2f", res.meanMagnitude)} px", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = TechBlue)
+            } else {
+                Text("Mean Mag: N/A", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = ErrorRed)
+            }
         }
-        Text("DX: ${String.format(Locale.US, "%+.2f", res.meanDx)} px | DY: ${String.format(Locale.US, "%+.2f", res.meanDy)} px | Points: ${res.trackedPointsCount}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextSecondary)
+        if (res != null) {
+            Text("DX: ${String.format(Locale.US, "%+.2f", res.meanDx)} px | DY: ${String.format(Locale.US, "%+.2f", res.meanDy)} px | Points: ${res.trackedPointsCount}", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextSecondary)
+        } else {
+            Text("No measurement data recorded", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = TechTextSecondary)
+        }
     }
 }
 

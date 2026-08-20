@@ -165,8 +165,22 @@ class DisplacementExperimentEngine {
         condition: String = "POSITIVE_SPHERICAL",
         lensLabel: String = "TEST_LENS",
         referencePrescription: ReferencePrescription? = null,
-        baselineMeanPx: Double = 1.0
+        baselineMeanPx: Double? = null
     ): RepeatabilitySummary {
+        if (sampleFrames.isEmpty()) {
+            return RepeatabilitySummary(
+                condition = condition,
+                sampleCount = 0,
+                meanDx = 0.0,
+                meanDy = 0.0,
+                stdDevDx = 0.0,
+                stdDevDy = 0.0,
+                meanMagnitude = 0.0,
+                signalToBaselineRatio = 0.0,
+                statusMessage = "INSUFFICIENT_MEASUREMENTS"
+            )
+        }
+
         val history = mutableListOf<DisplacementExperimentResult>()
 
         for ((index, frame) in sampleFrames.withIndex()) {
@@ -207,7 +221,9 @@ class DisplacementExperimentEngine {
         val stdDevMag = sqrt(varMag / max(1, mags.size))
 
         val repScore = max(0.0, min(1.0, 1.0 - (stdDevDx + stdDevDy) / 2.0))
-        val signalToBaselineRatio = if (baselineMeanPx > 0.0001) meanMag / baselineMeanPx else meanMag
+        val hasBaseline = baselineMeanPx != null && baselineMeanPx > 0.0001
+        val signalToBaselineRatio = if (hasBaseline) meanMag / baselineMeanPx!! else 0.0
+        val statusMessage = if (hasBaseline) "VALID" else "BASELINE_REQUIRED"
 
         return RepeatabilitySummary(
             condition = condition,
@@ -223,7 +239,8 @@ class DisplacementExperimentEngine {
             maxMagnitude = sortedMags.lastOrNull() ?: 0.0,
             repeatabilityScore = repScore,
             signalToBaselineRatio = signalToBaselineRatio,
-            history = history
+            history = history,
+            statusMessage = statusMessage
         )
     }
 
@@ -243,6 +260,10 @@ class DisplacementExperimentEngine {
             calibration = calibration
         )
 
+        val baselinePx = if (noLensBaseline.history.isNotEmpty() && noLensBaseline.meanDisplacementPx > 0.0) {
+            noLensBaseline.meanDisplacementPx
+        } else null
+
         val posSummary = runLensRepeatability(
             referenceFrame = referenceFrame,
             sampleFrames = plus2LensFrames,
@@ -250,7 +271,7 @@ class DisplacementExperimentEngine {
             condition = "POSITIVE_SPHERICAL",
             lensLabel = "+2.00D_SPHERICAL",
             referencePrescription = plus2Prescription,
-            baselineMeanPx = noLensBaseline.meanDisplacementPx
+            baselineMeanPx = baselinePx
         )
 
         val negSummary = runLensRepeatability(
@@ -260,12 +281,19 @@ class DisplacementExperimentEngine {
             condition = "NEGATIVE_SPHERICAL",
             lensLabel = "-2.00D_SPHERICAL",
             referencePrescription = minus2Prescription,
-            baselineMeanPx = noLensBaseline.meanDisplacementPx
+            baselineMeanPx = baselinePx
         )
 
-        val isContrastDetected = posSummary.signalToBaselineRatio > 1.2 || negSummary.signalToBaselineRatio > 1.2
+        val hasAllHistories = noLensBaseline.history.isNotEmpty() &&
+                posSummary.history.isNotEmpty() &&
+                negSummary.history.isNotEmpty()
 
-        val status = if (isContrastDetected) {
+        val isContrastDetected = hasAllHistories &&
+                (posSummary.signalToBaselineRatio > 1.2 || negSummary.signalToBaselineRatio > 1.2)
+
+        val status = if (!hasAllHistories) {
+            "CONTROL_EXPERIMENT_FAILED: Missing required experiment history"
+        } else if (isContrastDetected) {
             "Optical displacement verified: Measurable contrast between +2.00D, No Lens baseline, and -2.00D"
         } else {
             "No reliable optical contrast detected between control lenses"
@@ -277,6 +305,9 @@ class DisplacementExperimentEngine {
             negativeLensSummary = negSummary,
             signalToBaselinePositive = posSummary.signalToBaselineRatio,
             signalToBaselineNegative = negSummary.signalToBaselineRatio,
+            noLensResult = noLensBaseline.history.lastOrNull(),
+            plus2LensResult = posSummary.history.lastOrNull(),
+            minus2LensResult = negSummary.history.lastOrNull(),
             isDisplacementPatternDetected = isContrastDetected,
             statusMessage = status
         )
