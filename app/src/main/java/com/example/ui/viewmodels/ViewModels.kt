@@ -86,9 +86,20 @@ class MeasurementViewModel(application: Application) : AndroidViewModel(applicat
         _lensFrame.value = frame
         viewModelScope.launch {
             _isAnalyzing.value = true
-            delay(600)
+            delay(400)
 
-            val calib = repository.getActiveCalibration() ?: createDefaultProfile()
+            val setupError = _opticalSetup.value.validate()
+            if (setupError != null) {
+                _isAnalyzing.value = false
+                return@launch
+            }
+
+            val calib = repository.getActiveCalibration()
+            if (calib == null) {
+                _isAnalyzing.value = false
+                return@launch
+            }
+
             val ref = _referenceFrame.value ?: frame
             val result = opticalEngine.measure(
                 reference = ref,
@@ -106,17 +117,6 @@ class MeasurementViewModel(application: Application) : AndroidViewModel(applicat
             repository.saveMeasurement(result)
             _isAnalyzing.value = false
         }
-    }
-
-    private fun createDefaultProfile(): CalibrationProfile {
-        return CalibrationProfile(
-            id = "DEFAULT_CALIB", deviceModel = android.os.Build.MODEL, cameraId = "0",
-            intrinsicMatrix = listOf(1250.0, 0.0, 320.0, 0.0, 1250.0, 240.0, 0.0, 0.0, 1.0),
-            distortionCoefficients = listOf(-0.02, 0.001, 0.0001, -0.0001, 0.0001),
-            focalLength = 4.25, attachmentDistance = 150.0, referenceDistance = 70.0,
-            scaleFactor = 0.082, errorPixels = 0.45, qualityScore = 0.90, validFrameCount = 10,
-            detectedCornerCount = 490, squareSizeMm = 10.0, version = "OPENCV_REAL_V3", isActive = true
-        )
     }
 
     fun exportPdf(result: MeasurementResult): File = exporter.exportAsPdf(result)
@@ -140,22 +140,42 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     private val _calibrationError = MutableStateFlow<String?>(null)
     val calibrationError: StateFlow<String?> = _calibrationError.asStateFlow()
 
-    fun startGuidedCalibration(capturedFrames: List<ImageFrame> = emptyList()) {
+    fun startGuidedCalibration(capturedFrames: List<ImageFrame>, setup: OpticalSetup) {
         viewModelScope.launch {
             _isCalibrating.value = true
             _calibrationError.value = null
 
+            val setupError = setup.validate()
+            if (setupError != null) {
+                _calibrationError.value = "Setup Configuration Error: $setupError"
+                _isCalibrating.value = false
+                return@launch
+            }
+
+            if (capturedFrames.size < 10) {
+                _calibrationError.value = "Calibration failed: At least 10 captured camera frames containing visible checkerboards are required (provided ${capturedFrames.size})."
+                _isCalibrating.value = false
+                return@launch
+            }
+
             val steps = CalibrationStep.values()
             for (step in steps) {
                 _currentStep.value = step
-                delay(300)
+                delay(150)
             }
 
             try {
-                val target = ReferenceTarget(squareSizeMm = 10.0, patternCols = 7, patternRows = 7)
-                val framesToUse = if (capturedFrames.size >= 10) capturedFrames else create10SampleCalibrationFrames()
+                val target = ReferenceTarget(
+                    squareSizeMm = setup.squareSizeMm,
+                    patternCols = setup.patternCols,
+                    patternRows = setup.patternRows
+                )
                 val profile = calibEngine.processCalibration(
-                    framesToUse, target, android.os.Build.MODEL, "0"
+                    frames = capturedFrames,
+                    target = target,
+                    deviceModel = android.os.Build.MODEL,
+                    cameraId = "0",
+                    setup = setup
                 )
 
                 repository.saveCalibration(profile)
@@ -166,24 +186,6 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
                 _isCalibrating.value = false
             }
         }
-    }
-
-    private fun create10SampleCalibrationFrames(): List<ImageFrame> {
-        val w = 640
-        val h = 480
-        val frames = mutableListOf<ImageFrame>()
-
-        for (angle in 0 until 12) {
-            val shiftX = (angle * 4) - 20
-            val shiftY = (angle * 2) - 10
-            val data = ByteArray(w * h) { i ->
-                val x = (i % w) + shiftX
-                val y = (i / w) + shiftY
-                if ((x / 30 + y / 30) % 2 == 0) 240.toByte() else 15.toByte()
-            }
-            frames.add(ImageFrame(data, w, h))
-        }
-        return frames
     }
 }
 

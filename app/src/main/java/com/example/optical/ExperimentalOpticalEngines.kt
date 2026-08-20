@@ -40,7 +40,7 @@ class ExperimentalSphereMeasurementEngine {
 
         val cX = lensRegion?.centerX ?: (field.width / 2f)
         val cY = lensRegion?.centerY ?: (field.height / 2f)
-        val dTLMeters = setup.targetToLensMm / 1000.0
+        val dTLMeters = setup.lensToTargetMm / 1000.0
 
         if (dTLMeters <= 0.0) {
             return SphereMeasurementResult(
@@ -138,7 +138,7 @@ class ExperimentalCylinderAxisEngine {
 
         val cX = lensRegion?.centerX ?: (field.width / 2f)
         val cY = lensRegion?.centerY ?: (field.height / 2f)
-        val dTLMeters = setup.targetToLensMm / 1000.0
+        val dTLMeters = setup.lensToTargetMm / 1000.0
 
         val meridianBuckets = Array(18) { mutableListOf<Double>() }
 

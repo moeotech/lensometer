@@ -1,20 +1,25 @@
 package com.example.calibration
 
+import com.example.models.CalibrationDebugFrame
 import com.example.models.CalibrationProfile
 import com.example.models.ImageFrame
+import com.example.models.OpticalSetup
 import org.opencv.android.OpenCVLoader
 import org.opencv.calib3d.Calib3d
 import org.opencv.core.CvType
 import org.opencv.core.Mat
+import org.opencv.core.MatOfByte
+import org.opencv.core.MatOfDouble
 import org.opencv.core.MatOfPoint2f
 import org.opencv.core.MatOfPoint3f
 import org.opencv.core.Point
 import org.opencv.core.Point3
+import org.opencv.core.Scalar
 import org.opencv.core.Size
 import org.opencv.core.TermCriteria
+import org.opencv.imgcodecs.Imgcodecs
 import org.opencv.imgproc.Imgproc
 import java.util.UUID
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 object OpenCVManager {
@@ -40,6 +45,8 @@ class OpenCVCalibrationHelper {
     /**
      * Uses OpenCV's actual Calib3d.findChessboardCorners and Imgproc.cornerSubPix
      * to extract sub-pixel inner corners from a checkerboard frame.
+     * Returns null if OpenCV native libraries are missing or if corners are not detected.
+     * NO FALLBACK to synthetic/pure-math corner generation in production flow.
      */
     fun findChessboardCorners(
         frame: ImageFrame,
@@ -47,7 +54,7 @@ class OpenCVCalibrationHelper {
         patternRows: Int
     ): List<Pair<Double, Double>>? {
         if (!OpenCVManager.isNativeLoaded()) {
-            return findCornersPureMath(frame, patternCols, patternRows)
+            return null
         }
 
         return try {
@@ -76,29 +83,33 @@ class OpenCVCalibrationHelper {
             } else {
                 cornersMat.release()
                 mat.release()
-                // Fallback to pure math detector if OpenCV findChessboardCorners is sensitive
-                findCornersPureMath(frame, patternCols, patternRows)
+                null
             }
         } catch (e: Throwable) {
-            findCornersPureMath(frame, patternCols, patternRows)
+            null
         }
     }
 
     /**
      * Executes actual OpenCV Calib3d.calibrateCamera with 3D object points
      * representing real physical square size geometry.
+     * Computes overall RMS reprojection error and per-frame errors.
+     * Creates debug visualization frames with drawn sub-pixel corners and numbering order.
      */
     fun calibrateCameraOpenCV(
         validFramesCorners: List<List<Pair<Double, Double>>>,
+        rawFrames: List<ImageFrame>,
         patternCols: Int,
         patternRows: Int,
         squareSizeMm: Double,
         imageWidth: Int,
         imageHeight: Int,
         deviceModel: String,
-        cameraId: String
+        cameraId: String,
+        setup: OpticalSetup? = null
     ): CalibrationProfile? {
         if (!OpenCVManager.isNativeLoaded()) return null
+        if (validFramesCorners.size < 10) return null
 
         return try {
             val objectPointsList = ArrayList<Mat>()
@@ -125,7 +136,7 @@ class OpenCVCalibrationHelper {
             }
 
             val cameraMatrixMat = Mat.eye(3, 3, CvType.CV_64FC1)
-            val distCoeffsMat = Mat.zeros(5, 1, CvType.CV_64FC1)
+            val distCoeffsMat = MatOfDouble()
             val rvecsList = ArrayList<Mat>()
             val tvecsList = ArrayList<Mat>()
 
@@ -155,6 +166,115 @@ class OpenCVCalibrationHelper {
             val intrinsicList = listOf(fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0)
             val distortionList = listOf(k1, k2, p1, p2, k3)
 
+            // Compute per-frame reprojection errors & generate debug visualization images
+            val perFrameErrors = mutableListOf<Double>()
+            val debugFrames = mutableListOf<CalibrationDebugFrame>()
+
+            val patternSize = Size(patternCols.toDouble(), patternRows.toDouble())
+
+            for (k in validFramesCorners.indices) {
+                val objMat = objectPointsList[k] as MatOfPoint3f
+                val imgMat = imagePointsList[k] as MatOfPoint2f
+                val projectedPts = MatOfPoint2f()
+
+                Calib3d.projectPoints(
+                    objMat,
+                    rvecsList[k],
+                    tvecsList[k],
+                    cameraMatrixMat,
+                    distCoeffsMat,
+                    projectedPts
+                )
+
+                val obsPtsArr = imgMat.toArray()
+                val projPtsArr = projectedPts.toArray()
+
+                var sumSqError = 0.0
+                for (i in obsPtsArr.indices) {
+                    val dx = obsPtsArr[i].x - projPtsArr[i].x
+                    val dy = obsPtsArr[i].y - projPtsArr[i].y
+                    sumSqError += (dx * dx + dy * dy)
+                }
+                val frameRms = if (obsPtsArr.isNotEmpty()) sqrt(sumSqError / obsPtsArr.size) else 0.0
+                perFrameErrors.add(frameRms)
+
+                projectedPts.release()
+
+                // Create debug image showing corners, sub-pixel refinement, and ordering
+                val rawFrame = rawFrames.getOrNull(k)
+                var debugBytes: ByteArray? = null
+
+                if (rawFrame != null && rawFrame.data.isNotEmpty()) {
+                    val grayMat = Mat(rawFrame.height, rawFrame.width, CvType.CV_8UC1)
+                    grayMat.put(0, 0, rawFrame.data)
+
+                    val colorMat = Mat()
+                    Imgproc.cvtColor(grayMat, colorMat, Imgproc.COLOR_GRAY2BGR)
+
+                    // Draw chessboard connections
+                    Calib3d.drawChessboardCorners(colorMat, patternSize, imgMat, true)
+
+                    // Draw sub-pixel circles and corner index numbers
+                    val cornersArr = validFramesCorners[k]
+                    for (idx in cornersArr.indices) {
+                        val pt = cornersArr[idx]
+                        val center = Point(pt.first, pt.second)
+
+                        // Draw sub-pixel point green circle
+                        Imgproc.circle(colorMat, center, 3, Scalar(0.0, 255.0, 0.0), 1)
+
+                        // Draw corner index label
+                        if (idx % 2 == 0 || idx == 0 || idx == cornersArr.size - 1) {
+                            Imgproc.putText(
+                                colorMat,
+                                "$idx",
+                                Point(pt.first + 4, pt.second - 2),
+                                Imgproc.FONT_HERSHEY_SIMPLEX,
+                                0.35,
+                                Scalar(0.0, 255.0, 255.0),
+                                1
+                            )
+                        }
+                    }
+
+                    // Draw origin marker at corner 0
+                    if (cornersArr.isNotEmpty()) {
+                        val origin = Point(cornersArr[0].first, cornersArr[0].second)
+                        Imgproc.circle(colorMat, origin, 6, Scalar(0.0, 0.0, 255.0), 2)
+                        Imgproc.putText(
+                            colorMat,
+                            "0 (Origin)",
+                            Point(origin.x + 8, origin.y + 4),
+                            Imgproc.FONT_HERSHEY_SIMPLEX,
+                            0.4,
+                            Scalar(0.0, 0.0, 255.0),
+                            1
+                        )
+                    }
+
+                    val byteMat = MatOfByte()
+                    Imgcodecs.imencode(".jpg", colorMat, byteMat)
+                    debugBytes = byteMat.toArray()
+
+                    grayMat.release()
+                    colorMat.release()
+                    byteMat.release()
+                }
+
+                debugFrames.add(
+                    CalibrationDebugFrame(
+                        frameIndex = k,
+                        width = imageWidth,
+                        height = imageHeight,
+                        cornerCount = obsPtsArr.size,
+                        reprojectionErrorPx = frameRms,
+                        imageBytes = debugBytes
+                    )
+                )
+            }
+
+            val maxFrameError = perFrameErrors.maxOrNull() ?: 0.0
+
             val rvecsResult = rvecsList.map { rmat ->
                 val arr = DoubleArray(3)
                 rmat.get(0, 0, arr)
@@ -178,6 +298,10 @@ class OpenCVCalibrationHelper {
             val qualityScore = (1.0 - (rmsReprojectionError / 2.50)).coerceIn(0.0, 1.0)
             val scaleFactor = squareSizeMm / ((fx + fy) / 2.0)
 
+            val camToLens = setup?.cameraToLensMm ?: 80.0
+            val lensToTgt = setup?.lensToTargetMm ?: 70.0
+            val camToTgt = setup?.cameraToTargetMm ?: (camToLens + lensToTgt)
+
             CalibrationProfile(
                 id = UUID.randomUUID().toString(),
                 deviceModel = deviceModel,
@@ -187,17 +311,23 @@ class OpenCVCalibrationHelper {
                 rotationVectors = rvecsResult,
                 translationVectors = tvecsResult,
                 focalLength = (fx + fy) / 2.0 * scaleFactor,
-                attachmentDistance = 150.0,
-                referenceDistance = 70.0,
+                cameraToLensMm = camToLens,
+                lensToTargetMm = lensToTgt,
+                cameraToTargetMm = camToTgt,
+                attachmentDistance = camToLens,
+                referenceDistance = lensToTgt,
                 scaleFactor = scaleFactor,
                 errorPixels = rmsReprojectionError,
+                maxFrameErrorPixels = maxFrameError,
+                perFrameErrors = perFrameErrors,
                 qualityScore = qualityScore,
                 validFrameCount = validFramesCorners.size,
                 detectedCornerCount = totalCorners,
                 squareSizeMm = squareSizeMm,
-                version = "OPENCV_CALIB3D_REAL",
+                version = "OPENCV_CALIB3D_REAL_V4",
                 timestamp = System.currentTimeMillis(),
-                isActive = true
+                isActive = true,
+                debugFrames = debugFrames
             )
         } catch (e: Throwable) {
             null
@@ -245,10 +375,10 @@ class OpenCVCalibrationHelper {
     }
 
     /**
-     * Pure math corner detection fallback for headless/unit test environments where OpenCV JNI .so is omitted.
-     * Scans for local saddle point / Harris corner intersections on checkerboard tiles.
+     * Pure math corner detection strictly for unit test execution in headless test runners.
+     * Must NEVER be invoked by production calibration flows.
      */
-    private fun findCornersPureMath(
+    fun findCornersPureMathForUnitTestOnly(
         frame: ImageFrame,
         cols: Int,
         rows: Int

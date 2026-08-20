@@ -83,25 +83,6 @@ class MeasurementRepository(context: Context) {
     }
 
     suspend fun seedDefaultsIfNeeded() {
-        if (calibrationDao.getActiveCalibration() == null) {
-            val defaultCalib = CalibrationProfile(
-                id = "DEFAULT_CALIB_001",
-                deviceModel = android.os.Build.MODEL,
-                cameraId = "0",
-                intrinsicMatrix = listOf(1250.0, 0.0, 640.0, 0.0, 1250.0, 360.0, 0.0, 0.0, 1.0),
-                distortionCoefficients = listOf(-0.082, 0.015, 0.001, -0.002, 0.000),
-                focalLength = 4.25,
-                attachmentDistance = 150.0,
-                referenceDistance = 70.0,
-                scaleFactor = 0.08205,
-                errorPixels = 0.18,
-                qualityScore = 0.96,
-                version = "1.0",
-                isActive = true
-            )
-            saveCalibration(defaultCalib)
-        }
-
         // Seed reference benchmark lenses for Test Mode
         val sampleLenses = listOf(
             TestLens("LENS_REF_1", "Single Vision (-2.25 / -0.75 x 180)", -2.25, -0.75, 180.0),

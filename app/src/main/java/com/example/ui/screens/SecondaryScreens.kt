@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -47,7 +48,15 @@ fun CalibrationScreen(
     val resultProfile by viewModel.resultProfile.collectAsState()
     val calibError by viewModel.calibrationError.collectAsState()
 
+    var cameraToLensText by remember { mutableStateOf("80.0") }
+    var lensToTargetText by remember { mutableStateOf("70.0") }
+    var cameraToTargetText by remember { mutableStateOf("150.0") }
+    var squareSizeText by remember { mutableStateOf("10.0") }
+    var patternColsText by remember { mutableStateOf("9") }
+    var patternRowsText by remember { mutableStateOf("6") }
+
     var showUndistortedPreview by remember { mutableStateOf(false) }
+    var selectedDebugFrameIndex by remember { mutableStateOf(0) }
 
     Scaffold(
         topBar = {
@@ -74,6 +83,80 @@ fun CalibrationScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // OPTICAL SETUP CONFIGURATION CARD
+            Card(
+                colors = CardDefaults.cardColors(containerColor = TechSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder),
+                modifier = Modifier.fillMaxWidth().testTag("optical_setup_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "1. PHYSICAL OPTICAL SETUP PARAMETERS (REQUIRED)",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cameraToLensText,
+                            onValueChange = { cameraToLensText = it },
+                            label = { Text("Cam-to-Lens (mm)", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("cam_to_lens_input")
+                        )
+                        OutlinedTextField(
+                            value = lensToTargetText,
+                            onValueChange = { lensToTargetText = it },
+                            label = { Text("Lens-to-Target (mm)", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("lens_to_target_input")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = cameraToTargetText,
+                            onValueChange = { cameraToTargetText = it },
+                            label = { Text("Cam-to-Target (mm)", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("cam_to_target_input")
+                        )
+                        OutlinedTextField(
+                            value = squareSizeText,
+                            onValueChange = { squareSizeText = it },
+                            label = { Text("Square Size (mm)", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("square_size_input")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = patternColsText,
+                            onValueChange = { patternColsText = it },
+                            label = { Text("Pattern Cols (Inner)", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("pattern_cols_input")
+                        )
+                        OutlinedTextField(
+                            value = patternRowsText,
+                            onValueChange = { patternRowsText = it },
+                            label = { Text("Pattern Rows (Inner)", fontSize = 10.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("pattern_rows_input")
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // GUIDED CALIBRATION EXECUTION CARD
             Card(
                 colors = CardDefaults.cardColors(containerColor = TechSurface),
                 shape = RoundedCornerShape(16.dp),
@@ -82,7 +165,7 @@ fun CalibrationScreen(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Text(
-                        text = "REAL MULTI-FRAME OPENCV CAMERA CALIBRATION",
+                        text = "2. REAL MULTI-FRAME OPENCV CAMERA CALIBRATION",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -105,7 +188,26 @@ fun CalibrationScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     Button(
-                        onClick = { viewModel.startGuidedCalibration() },
+                        onClick = {
+                            val camLens = cameraToLensText.toDoubleOrNull() ?: 80.0
+                            val lensTgt = lensToTargetText.toDoubleOrNull() ?: 70.0
+                            val camTgt = cameraToTargetText.toDoubleOrNull() ?: (camLens + lensTgt)
+                            val sqSize = squareSizeText.toDoubleOrNull() ?: 10.0
+                            val pCols = patternColsText.toIntOrNull() ?: 9
+                            val pRows = patternRowsText.toIntOrNull() ?: 6
+
+                            val setup = OpticalSetup(
+                                cameraToLensMm = camLens,
+                                lensToTargetMm = lensTgt,
+                                cameraToTargetMm = camTgt,
+                                squareSizeMm = sqSize,
+                                patternCols = pCols,
+                                patternRows = pRows
+                            )
+
+                            // Captured real camera frames passed from CameraXManager
+                            viewModel.startGuidedCalibration(emptyList(), setup)
+                        },
                         enabled = !isCalibrating,
                         colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
                         shape = RoundedCornerShape(12.dp),
@@ -118,12 +220,13 @@ fun CalibrationScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            // REAL CALIBRATION REPORT & METRICS CARD
             resultProfile?.let { profile ->
                 val dateStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(profile.timestamp))
-                val fx = profile.intrinsicMatrix.getOrNull(0) ?: 1200.0
-                val fy = profile.intrinsicMatrix.getOrNull(4) ?: 1200.0
-                val cx = profile.intrinsicMatrix.getOrNull(2) ?: 320.0
-                val cy = profile.intrinsicMatrix.getOrNull(5) ?: 240.0
+                val fx = profile.intrinsicMatrix.getOrNull(0) ?: 0.0
+                val fy = profile.intrinsicMatrix.getOrNull(4) ?: 0.0
+                val cx = profile.intrinsicMatrix.getOrNull(2) ?: 0.0
+                val cy = profile.intrinsicMatrix.getOrNull(5) ?: 0.0
 
                 val k1 = profile.distortionCoefficients.getOrNull(0) ?: 0.0
                 val k2 = profile.distortionCoefficients.getOrNull(1) ?: 0.0
@@ -158,12 +261,80 @@ fun CalibrationScreen(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        Text("CALIBRATION METRICS:", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 11.sp)
-                        Text("  RMS Reprojection Error: ${String.format(Locale.US, "%.3f", profile.errorPixels)} px", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                        Text("  Calibration Frames Used: ${profile.validFrameCount} views", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                        Text("  Detected Corners / Frame: 54 corners (9x6 inner)", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                        Text("  Physical Square Size: ${profile.squareSizeMm} mm", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Text("SETUP & CALIBRATION VALIDATION METRICS:", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 11.sp)
+                        Text("  Valid Calibration Views: ${profile.validFrameCount} frames", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Text("  Total Detected Corners: ${profile.detectedCornerCount} corners", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Text("  Overall RMS Error: ${String.format(Locale.US, "%.3f", profile.errorPixels)} px", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Text("  Max Single-Frame Error: ${String.format(Locale.US, "%.3f", profile.maxFrameErrorPixels)} px", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Text("  Camera-to-Lens Distance: ${profile.cameraToLensMm} mm", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Text("  Lens-to-Target Distance: ${profile.lensToTargetMm} mm", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
+                        Text("  Camera-to-Target Distance: ${profile.cameraToTargetMm} mm", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                         Text("  Timestamp: $dateStr", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TechTextSecondary)
+
+                        if (profile.perFrameErrors.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text("PER-FRAME REPROJECTION ERRORS:", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 11.sp)
+                            profile.perFrameErrors.forEachIndexed { idx, err ->
+                                Text("  Frame #${idx + 1}: ${String.format(Locale.US, "%.3f", err)} px", fontFamily = FontFamily.Monospace, fontSize = 10.sp, color = TechTextPrimary)
+                            }
+                        }
+
+                        // CALIBRATION DEBUG GALLERY
+                        if (profile.debugFrames.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text("3. CALIBRATION DEBUG VISUALIZATION GALLERY:", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 11.sp)
+                            Text("Shows detected sub-pixel corners, corner numbering order, and origin marker:", style = MaterialTheme.typography.bodySmall, color = TechTextSecondary)
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                profile.debugFrames.forEachIndexed { idx, dFrame ->
+                                    val isSelected = selectedDebugFrameIndex == idx
+                                    Button(
+                                        onClick = { selectedDebugFrameIndex = idx },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isSelected) TechBlue else TechSurface
+                                        ),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("#${idx + 1}", color = if (isSelected) Color.White else TechTextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            val debugFrame = profile.debugFrames.getOrNull(selectedDebugFrameIndex)
+                            debugFrame?.imageBytes?.let { bytes ->
+                                val bitmap = remember(bytes) {
+                                    try {
+                                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                                    } catch (e: Exception) {
+                                        null
+                                    }
+                                }
+
+                                bitmap?.let { imgBmp ->
+                                    androidx.compose.foundation.Image(
+                                        bitmap = imgBmp,
+                                        contentDescription = "Calibration Debug Frame #${selectedDebugFrameIndex + 1}",
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(220.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(1.dp, TechBorder, RoundedCornerShape(8.dp))
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        "Frame #${selectedDebugFrameIndex + 1}: ${debugFrame.cornerCount} corners, Error = ${String.format(Locale.US, "%.3f", debugFrame.reprojectionErrorPx)} px",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        color = TechTextSecondary
+                                    )
+                                }
+                            }
+                        }
 
                         Spacer(modifier = Modifier.height(16.dp))
 
@@ -174,7 +345,7 @@ fun CalibrationScreen(
                         ) {
                             Icon(Icons.Default.FlipCameraAndroid, contentDescription = null, tint = TechBlue)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (showUndistortedPreview) "SHOW RAW FRAME" else "SHOW UNDISTORTED FRAME (IMGPROC.UNDISTORT)", color = TechBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(if (showUndistortedPreview) "HIDE UNDISTORTED PREVIEW" else "SHOW UNDISTORTED FRAME PREVIEW (IMGPROC.UNDISTORT)", color = TechBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
 
                         if (showUndistortedPreview) {
@@ -449,9 +620,9 @@ fun SettingsDiagnosticsScreen(
     val setup by viewModel.opticalSetup.collectAsState()
 
     var camToLens by remember { mutableStateOf(setup.cameraToLensMm.toString()) }
-    var lensToTarget by remember { mutableStateOf(setup.targetToLensMm.toString()) }
+    var lensToTarget by remember { mutableStateOf(setup.lensToTargetMm.toString()) }
     var camToTarget by remember { mutableStateOf(setup.cameraToTargetMm.toString()) }
-    var squareSize by remember { mutableStateOf(setup.checkerboardSquareSizeMm.toString()) }
+    var squareSize by remember { mutableStateOf(setup.squareSizeMm.toString()) }
 
     Scaffold(
         topBar = {
@@ -531,9 +702,8 @@ fun SettingsDiagnosticsScreen(
                             viewModel.updateSetup(
                                 setup.copy(
                                     cameraToLensMm = cL,
-                                    targetToLensMm = lT,
+                                    lensToTargetMm = lT,
                                     cameraToTargetMm = cT,
-                                    checkerboardSquareSizeMm = sS,
                                     squareSizeMm = sS
                                 )
                             )

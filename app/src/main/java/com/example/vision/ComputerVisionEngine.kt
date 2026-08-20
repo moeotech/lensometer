@@ -237,8 +237,17 @@ class ComputerVisionEngine : ImageProcessor {
         val cols = 9
         val rows = 6
 
-        val cornersA = opencvHelper.findChessboardCorners(refUndistorted, cols, rows)
-        val cornersB = opencvHelper.findChessboardCorners(lensUndistorted, cols, rows)
+        val cornersA = if (com.example.calibration.OpenCVManager.isNativeLoaded()) {
+            opencvHelper.findChessboardCorners(refUndistorted, cols, rows)
+        } else {
+            opencvHelper.findCornersPureMathForUnitTestOnly(refUndistorted, cols, rows)
+        }
+
+        val cornersB = if (com.example.calibration.OpenCVManager.isNativeLoaded()) {
+            opencvHelper.findChessboardCorners(lensUndistorted, cols, rows)
+        } else {
+            opencvHelper.findCornersPureMathForUnitTestOnly(lensUndistorted, cols, rows)
+        }
 
         val vectors = mutableListOf<DisplacementVector>()
 

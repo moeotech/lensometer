@@ -1,29 +1,46 @@
 package com.example.models
 
 data class OpticalSetup(
-    val cameraToTargetMm: Double = 150.0,
     val cameraToLensMm: Double = 80.0,
-    val targetToLensMm: Double = 70.0,
     val lensToTargetMm: Double = 70.0,
-    val targetSizeMm: Double = 80.0,
+    val cameraToTargetMm: Double = 150.0,
     val squareSizeMm: Double = 10.0,
-    val checkerboardSquareSizeMm: Double = 10.0,
-    val patternCols: Int = 7,
-    val patternRows: Int = 7,
+    val patternCols: Int = 9,
+    val patternRows: Int = 6,
     val lightingMode: String = "CONTROLLED_LED",
     val illuminationLevel: Double = 100.0,
-    val scaleFactor: Double = 0.082 // mm per pixel baseline
-)
+    val scaleFactor: Double = 0.082
+) {
+    fun validate(): String? {
+        if (cameraToLensMm <= 0) return "Camera-to-Lens distance must be greater than 0 mm"
+        if (lensToTargetMm <= 0) return "Lens-to-Target distance must be greater than 0 mm"
+        if (cameraToTargetMm <= 0) return "Camera-to-Target distance must be greater than 0 mm"
+        val expectedTotal = cameraToLensMm + lensToTargetMm
+        if (kotlin.math.abs(cameraToTargetMm - expectedTotal) > 5.0) {
+            return "Camera-to-Target ($cameraToTargetMm mm) should equal Camera-to-Lens ($cameraToLensMm mm) + Lens-to-Target ($lensToTargetMm mm)"
+        }
+        return null
+    }
+}
 
 data class ReferenceTarget(
     val squareSizeMm: Double = 10.0,
-    val patternCols: Int = 7,
-    val patternRows: Int = 7,
+    val patternCols: Int = 9,
+    val patternRows: Int = 6,
     val widthMm: Double = 80.0,
     val heightMm: Double = 80.0,
     val markerSpacingMm: Double = 5.0,
     val patternType: String = "CHECKERBOARD_GRID",
     val version: String = "3.0"
+)
+
+data class CalibrationDebugFrame(
+    val frameIndex: Int,
+    val width: Int,
+    val height: Int,
+    val cornerCount: Int,
+    val reprojectionErrorPx: Double,
+    val imageBytes: ByteArray? = null
 )
 
 data class CalibrationProfile(
@@ -35,17 +52,23 @@ data class CalibrationProfile(
     val rotationVectors: List<List<Double>> = emptyList(),
     val translationVectors: List<List<Double>> = emptyList(),
     val focalLength: Double,
-    val attachmentDistance: Double,
-    val referenceDistance: Double,
+    val cameraToLensMm: Double = 0.0,
+    val lensToTargetMm: Double = 0.0,
+    val cameraToTargetMm: Double = 0.0,
+    val attachmentDistance: Double = cameraToLensMm,
+    val referenceDistance: Double = lensToTargetMm,
     val scaleFactor: Double, // mm per pixel
-    val errorPixels: Double, // RMS reprojection error
+    val errorPixels: Double, // Overall RMS reprojection error
+    val maxFrameErrorPixels: Double = 0.0, // Maximum single-frame error
+    val perFrameErrors: List<Double> = emptyList(), // Error per frame
     val qualityScore: Double,
     val validFrameCount: Int = 10,
-    val detectedCornerCount: Int = 490,
+    val detectedCornerCount: Int = 540,
     val squareSizeMm: Double = 10.0,
-    val version: String = "OPENCV_REAL_V3",
+    val version: String = "OPENCV_REAL_V4",
     val timestamp: Long = System.currentTimeMillis(),
-    val isActive: Boolean = true
+    val isActive: Boolean = true,
+    val debugFrames: List<CalibrationDebugFrame> = emptyList()
 )
 
 data class DeviceCapabilities(

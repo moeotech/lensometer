@@ -101,8 +101,12 @@ class CameraXManager(
     }
 
     override fun captureFrame(onFrameCaptured: (ImageFrame) -> Unit) {
-        val frame = latestFrame ?: generateFallbackFrame()
-        onFrameCaptured(frame)
+        val frame = latestFrame
+        if (frame != null) {
+            onFrameCaptured(frame)
+        } else {
+            Log.w("CameraXManager", "No camera frame captured yet.")
+        }
     }
 
     override fun setExposure(value: Float) {
