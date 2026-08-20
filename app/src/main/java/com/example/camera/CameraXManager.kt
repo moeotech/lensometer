@@ -80,8 +80,8 @@ class CameraXManager(
                     timestamp = imageProxy.imageInfo.timestamp,
                     iso = 100,
                     exposureTimeNs = 10_000_000L,
-                    focalLength = 4.25f,
-                    focusDistanceMm = currentFocusDistance
+                    focalLength = 4.25,
+                    focusDistanceMm = currentFocusDistance.toDouble()
                 )
             }
         } catch (e: Exception) {

@@ -95,6 +95,7 @@ class AxisCalculator {
     fun normalizeAxis(axisDegrees: Double): Double {
         var norm = axisDegrees % 180.0
         if (norm < 0) norm += 180.0
+        if (norm == 0.0 && axisDegrees >= 180.0) norm = 180.0
         return kotlin.math.round(norm)
     }
 }

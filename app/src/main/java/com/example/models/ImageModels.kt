@@ -4,12 +4,13 @@ data class ImageFrame(
     val data: ByteArray,
     val width: Int,
     val height: Int,
+    val id: String = java.util.UUID.randomUUID().toString(),
     val format: String = "YUV_420_888",
     val timestamp: Long = System.currentTimeMillis(),
     val iso: Int = 100,
     val exposureTimeNs: Long = 10_000_000L,
-    val focalLength: Float = 4.25f,
-    val focusDistanceMm: Float = 150.0f
+    val focalLength: Double = 4.25,
+    val focusDistanceMm: Double = 150.0
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

@@ -281,7 +281,7 @@ fun PowerMapGrid(
         val cellSize = size.width / powerMap.width
         for (r in 0 until powerMap.height) {
             for (c in 0 until powerMap.width) {
-                val powerVal = powerMap.values[r][c]
+                val powerVal = powerMap.values[r * powerMap.width + c]
                 val intensity = ((powerVal + 5.0) / 10.0).coerceIn(0.0, 1.0).toFloat()
                 val cellColor = Color(
                     red = intensity,

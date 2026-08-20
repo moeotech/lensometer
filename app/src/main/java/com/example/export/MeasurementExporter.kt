@@ -111,6 +111,18 @@ class MeasurementExporter(private val context: Context) {
         return file
     }
 
+    fun exportRawPointsCsv(experiment: DisplacementExperimentResult): File {
+        val file = File(context.cacheDir, "Raw_Displacement_Points_${System.currentTimeMillis()}.csv")
+        val content = buildString {
+            appendLine("pointId,referenceX,referenceY,observedX,observedY,dx,dy,magnitude,angle,confidence")
+            for ((idx, v) in experiment.field.vectors.withIndex()) {
+                appendLine("$idx,${v.refX},${v.refY},${v.obsX},${v.obsY},${v.dx},${v.dy},${v.magnitude},${v.angleDegrees},${v.confidence}")
+            }
+        }
+        file.writeText(content)
+        return file
+    }
+
     fun exportDisplacementExperimentCsv(
         experiment: DisplacementExperimentResult,
         calibration: CalibrationProfile?
@@ -137,10 +149,10 @@ class MeasurementExporter(private val context: Context) {
                 appendLine("# CALIBRATION PARAMETERS: DEFAULT_UNAVAILABLE")
             }
 
-            appendLine("timestamp,lensId,x,y,referenceX,referenceY,lensX,lensY,dx,dy,magnitude,angle,trackingConfidence")
+            appendLine("pointId,referenceX,referenceY,observedX,observedY,dx,dy,magnitude,angle,confidence")
 
-            for (v in experiment.field.vectors) {
-                appendLine("$timestamp,${experiment.lensLabel},${v.refX},${v.refY},${v.refX},${v.refY},${v.obsX},${v.obsY},${v.dx},${v.dy},${v.magnitude},${v.angleDegrees},${v.confidence}")
+            for ((idx, v) in experiment.field.vectors.withIndex()) {
+                appendLine("$idx,${v.refX},${v.refY},${v.obsX},${v.obsY},${v.dx},${v.dy},${v.magnitude},${v.angleDegrees},${v.confidence}")
             }
         }
 

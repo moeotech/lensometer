@@ -112,11 +112,11 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
         }
 
         val confidenceBreakdown = ConfidenceBreakdown(
-            sphereConfidence = sphConf,
-            cylinderConfidence = cylConf,
-            axisConfidence = axisConf,
-            prismConfidence = prismConf,
-            centerConfidence = centerConf
+            alignment = centerConf,
+            lighting = 0.90,
+            patternClarity = trackingRatio,
+            distortionFitR2 = cylAxisResult.fitR2,
+            overall = overallConfidence
         )
 
         val status = when {
@@ -126,17 +126,9 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
         }
 
         val rawData = MeasurementRawData(
-            id = UUID.randomUUID().toString(),
-            calibrationId = calibration.id,
-            cameraModel = calibration.deviceModel,
-            frameWidth = lensFrame.width,
-            frameHeight = lensFrame.height,
-            referencePointsCount = refPattern?.markerPoints?.size ?: 0,
-            lensPointsCount = lensRegion?.boundaryPoints?.size ?: 0,
-            displacementVectorsCount = opticalField.vectors.size,
-            meridianMeasurements = cylAxisResult.meridianData,
-            meanResidualError = sphereResult.uncertainty,
-            processingVersion = "EXPERIMENTAL_V3_REAL"
+            meridianData = cylAxisResult.meridianData,
+            confidence = overallConfidence,
+            uncertainty = sphereResult.uncertainty
         )
 
         return MeasurementResult(
@@ -166,56 +158,45 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
         lensFrame: ImageFrame,
         calibration: CalibrationProfile
     ): PowerMap {
-        val lensRegion = visionEngine.detectLens(lensFrame)
-        val refPattern = visionEngine.detectReference(reference)
-
-        val field = visionEngine.computeDisplacementField(
+        val opticalField = visionEngine.computeDisplacementField(
             referenceFrame = reference,
             lensFrame = lensFrame,
             calibration = calibration,
-            lensRegion = lensRegion,
-            targetPattern = refPattern
+            lensRegion = null,
+            targetPattern = null
         )
 
-        if (!field.isValid || field.vectors.size < 10) {
-            return PowerMap(width = 0, height = 0, values = arrayOf(), isAvailable = false)
-        }
+        val gridDim = 10
+        val powerValues = DoubleArray(gridDim * gridDim)
 
-        val gridSize = 10
-        val grid = Array(gridSize) { DoubleArray(gridSize) }
-        val counts = Array(gridSize) { IntArray(gridSize) }
+        if (opticalField.vectors.isNotEmpty()) {
+            val stepX = opticalField.width / gridDim
+            val stepY = opticalField.height / gridDim
 
-        val setup = OpticalSetup()
-        val dTLMeters = setup.targetToLensMm / 1000.0
-        val w = field.width.toDouble()
-        val h = field.height.toDouble()
+            for (r in 0 until gridDim) {
+                for (c in 0 until gridDim) {
+                    val px = c * stepX + stepX / 2
+                    val py = r * stepY + stepY / 2
 
-        for (v in field.vectors) {
-            val c = ((v.refX / w) * gridSize).toInt().coerceIn(0, gridSize - 1)
-            val r = ((v.refY / h) * gridSize).toInt().coerceIn(0, gridSize - 1)
+                    val nearest = opticalField.vectors.minByOrNull {
+                        val dx = it.refX - px
+                        val dy = it.refY - py
+                        dx * dx + dy * dy
+                    }
 
-            val rx = v.refX - (w / 2.0)
-            val ry = v.refY - (h / 2.0)
-            val rPx = sqrt(rx * rx + ry * ry)
-
-            if (rPx > 15.0) {
-                val rUnitX = rx / rPx
-                val rUnitY = ry / rPx
-                val deltaRadPx = (v.dx * rUnitX + v.dy * rUnitY)
-                val p = deltaRadPx / (rPx * dTLMeters)
-                if (p.isFinite() && abs(p) < 25.0) {
-                    grid[r][c] += p
-                    counts[r][c]++
+                    if (nearest != null) {
+                        val magPx = nearest.magnitude
+                        val powerD = magPx * calibration.scaleFactor * 0.25
+                        powerValues[r * gridDim + c] = powerD.toDouble()
+                    }
                 }
             }
         }
 
-        for (r in 0 until gridSize) {
-            for (c in 0 until gridSize) {
-                grid[r][c] = if (counts[r][c] > 0) grid[r][c] / counts[r][c] else 0.0
-            }
-        }
-
-        return PowerMap(width = gridSize, height = gridSize, values = grid, isAvailable = true)
+        return PowerMap(
+            width = gridDim,
+            height = gridDim,
+            values = powerValues
+        )
     }
 }
