@@ -25,57 +25,9 @@ class ComputerVisionEngine : ImageProcessor {
     override fun undistort(frame: ImageFrame, profile: CalibrationProfile): ImageFrame {
         val opencvUndistorted = opencvHelper.undistortOpenCV(frame, profile)
         if (opencvUndistorted != null) return opencvUndistorted
-
-        // Fallback undistort implementation
-        if (frame.data.isEmpty() || profile.distortionCoefficients.size < 5 || profile.intrinsicMatrix.size < 9) {
-            return frame
-        }
-
-        val w = frame.width
-        val h = frame.height
-        val src = frame.data
-        val dst = ByteArray(w * h)
-
-        val fx = profile.intrinsicMatrix[0]
-        val fy = profile.intrinsicMatrix[4]
-        val cx = profile.intrinsicMatrix[2]
-        val cy = profile.intrinsicMatrix[5]
-
-        val k1 = profile.distortionCoefficients[0]
-        val k2 = profile.distortionCoefficients[1]
-        val p1 = profile.distortionCoefficients[2]
-        val p2 = profile.distortionCoefficients[3]
-        val k3 = profile.distortionCoefficients[4]
-
-        for (v in 0 until h step 2) {
-            val yNorm = (v - cy) / fy
-            for (u in 0 until w step 2) {
-                val xNorm = (u - cx) / fx
-                val r2 = xNorm * xNorm + yNorm * yNorm
-                val r4 = r2 * r2
-                val r6 = r4 * r2
-
-                val radialFactor = 1.0 + k1 * r2 + k2 * r4 + k3 * r6
-                val xDist = xNorm * radialFactor + (2 * p1 * xNorm * yNorm + p2 * (r2 + 2 * xNorm * xNorm))
-                val yDist = yNorm * radialFactor + (p1 * (r2 + 2 * yNorm * yNorm) + 2 * p2 * xNorm * yNorm)
-
-                val uDist = (cx + xDist * fx).toInt()
-                val vDist = (cy + yDist * fy).toInt()
-
-                if (uDist in 0 until w && vDist in 0 until h) {
-                    val srcIdx = vDist * w + uDist
-                    val dstIdx = v * w + u
-                    if (srcIdx < src.size && dstIdx < dst.size) {
-                        dst[dstIdx] = src[srcIdx]
-                        if (u + 1 < w) dst[dstIdx + 1] = src[srcIdx]
-                        if (v + 1 < h) dst[(v + 1) * w + u] = src[srcIdx]
-                        if (u + 1 < w && v + 1 < h) dst[(v + 1) * w + u + 1] = src[srcIdx]
-                    }
-                }
-            }
-        }
-
-        return frame.copy(data = dst)
+        
+        // Removed fallback radial/tangential mathematical distortion implementation for production.
+        throw IllegalStateException("CALIBRATION_REQUIRED")
     }
 
     override fun detectLens(frame: ImageFrame): LensRegion? {
@@ -244,8 +196,22 @@ class ComputerVisionEngine : ImageProcessor {
         }
 
         // Step 2: Undistort reference (Frame A) and lens frame (Frame B) using active calibration
-        val refUndistorted = undistort(referenceFrame, calibration)
-        val lensUndistorted = undistort(lensFrame, calibration)
+        val refUndistorted: ImageFrame
+        val lensUndistorted: ImageFrame
+        try {
+            refUndistorted = undistort(referenceFrame, calibration)
+            lensUndistorted = undistort(lensFrame, calibration)
+        } catch (e: IllegalStateException) {
+            return MeasuredOpticalField(
+                width = w, height = h, vectors = emptyList(),
+                trackedPointsCount = 0, rejectedPointsCount = 0,
+                meanDx = 0.0, meanDy = 0.0, stdDevDx = 0.0, stdDevDy = 0.0,
+                meanDisplacementPx = 0.0, medianDisplacementPx = 0.0, stdDevDisplacementPx = 0.0,
+                maxDisplacementPx = 0.0, minDisplacementPx = 0.0,
+                trackingConfidence = 0.0, validityScore = 0.0, isValid = false,
+                statusMessage = "CALIBRATION_REQUIRED"
+            )
+        }
 
         // Step 3: Detect checkerboard corners in Frame A and Frame B
         val cols = 9
@@ -278,7 +244,20 @@ class ComputerVisionEngine : ImageProcessor {
                 val isWithinBounds = obsPt.first in 0.0..w.toDouble() && obsPt.second in 0.0..h.toDouble()
                 val isReasonableMag = mag <= 150.0f
                 val isValidVector = isWithinBounds && isReasonableMag
-                val conf = if (isValidVector) (if (mag < 50.0f) 0.95 else 0.70) else 0.10
+                
+                var conf = 0.0
+                if (isValidVector) {
+                    val rxInt = refPt.first.toInt()
+                    val ryInt = refPt.second.toInt()
+                    val oxInt = obsPt.first.toInt()
+                    val oyInt = obsPt.second.toInt()
+                    if (rxInt in 0 until w && ryInt in 0 until h && oxInt in 0 until w && oyInt in 0 until h) {
+                        val refVal = refUndistorted.data[ryInt * w + rxInt].toInt() and 0xFF
+                        val lensVal = lensUndistorted.data[oyInt * w + oxInt].toInt() and 0xFF
+                        val diff = abs(refVal - lensVal).toDouble()
+                        conf = max(0.0, 1.0 - (diff / 255.0))
+                    }
+                }
 
                 vectors.add(
                     DisplacementVector(
@@ -293,61 +272,6 @@ class ComputerVisionEngine : ImageProcessor {
                         isValid = isValidVector
                     )
                 )
-            }
-        } else {
-            // Block matching tracking fallback if checkerboard corners in frame B are distorted by lens
-            val refPattern = targetPattern ?: detectReference(refUndistorted)
-            val refPts = refPattern?.markerPoints ?: emptyList()
-
-            val refData = refUndistorted.data
-            val lensData = lensUndistorted.data
-
-            for ((i, pt) in refPts.withIndex()) {
-                val rx = pt.first
-                val ry = pt.second
-
-                val refXInt = rx.toInt()
-                val refYInt = ry.toInt()
-
-                var bestDx = 0f
-                var bestDy = 0f
-                var minDiff = Double.MAX_VALUE
-
-                if (refXInt in 6 until w - 6 && refYInt in 6 until h - 6) {
-                    val refVal = (refData[refYInt * w + refXInt].toInt() and 0xFF)
-
-                    for (dy in -20..20 step 2) {
-                        for (dx in -20..20 step 2) {
-                            val ox = refXInt + dx
-                            val oy = refYInt + dy
-                            if (ox in 2 until w - 2 && oy in 2 until h - 2) {
-                                val lensVal = (lensData[oy * w + ox].toInt() and 0xFF)
-                                val diff = abs(refVal - lensVal).toDouble()
-                                if (diff < minDiff) {
-                                    minDiff = diff
-                                    bestDx = dx.toFloat()
-                                    bestDy = dy.toFloat()
-                                }
-                            }
-                        }
-                    }
-
-                    val conf = max(0.0, min(1.0, 1.0 - (minDiff / 255.0)))
-                    val isValidVector = conf > 0.30
-                    vectors.add(
-                        DisplacementVector(
-                            pointId = i,
-                            refX = rx,
-                            refY = ry,
-                            obsX = rx + bestDx,
-                            obsY = ry + bestDy,
-                            dx = bestDx,
-                            dy = bestDy,
-                            confidence = conf,
-                            isValid = isValidVector
-                        )
-                    )
-                }
             }
         }
 

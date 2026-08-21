@@ -129,6 +129,9 @@ data class MeasuredOpticalField(
 data class DisplacementExperimentResult(
     val experimentId: String = java.util.UUID.randomUUID().toString(),
     val timestamp: Long = System.currentTimeMillis(),
+    val source: String = "REAL_CAMERAX",
+    val referenceFrameTimestamp: Long = 0L,
+    val lensFrameTimestamp: Long = 0L,
     val condition: String = "NO_LENS",
     val lensLabel: String = "LENS",
     val referencePrescription: ReferencePrescription? = null,

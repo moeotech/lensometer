@@ -90,7 +90,98 @@ class DisplacementExperimentUnitTest {
         )
 
         assertFalse(field.isValid)
-        assertEquals("INSUFFICIENT_VALID_FEATURES", field.statusMessage)
+        assertEquals("CALIBRATION_REQUIRED", field.statusMessage)
+    }
+
+    @Test
+    fun testProductionExperimentNoSynthetic() {
+        val w = 640
+        val h = 480
+        val refFrame = ImageFrame(ByteArray(w * h), w, h)
+        val lensFrame = ImageFrame(ByteArray(w * h), w, h)
+        
+        // This test ensures that the DisplacementExperimentEngine does not auto-generate synthetic data when given empty frames
+        // It should instead fail checkerboard detection or calibration.
+        val field = visionEngine.computeDisplacementField(
+            referenceFrame = refFrame,
+            lensFrame = lensFrame,
+            calibration = validCalibration,
+            lensRegion = null,
+            targetPattern = null
+        )
+
+        assertFalse(field.isValid)
+        assertEquals("CALIBRATION_REQUIRED", field.statusMessage)
+    }
+
+    @Test
+    fun testMissingCalibrationFails() {
+        val field = visionEngine.computeDisplacementField(
+            referenceFrame = ImageFrame(ByteArray(640 * 480), 640, 480),
+            lensFrame = ImageFrame(ByteArray(640 * 480), 640, 480),
+            calibration = null,
+            lensRegion = null,
+            targetPattern = null
+        )
+
+        assertFalse(field.isValid)
+        assertEquals("OPTICAL_SETUP_REQUIRED", field.statusMessage)
+    }
+    
+    @Test
+    fun testMissingOpticalSetupFails() {
+        val field = visionEngine.computeDisplacementField(
+            referenceFrame = ImageFrame(ByteArray(640 * 480), 640, 480),
+            lensFrame = ImageFrame(ByteArray(640 * 480), 640, 480),
+            calibration = validCalibration.copy(cameraToLensMm = 0.0),
+            lensRegion = null,
+            targetPattern = null
+        )
+
+        assertFalse(field.isValid)
+        assertEquals("OPTICAL_SETUP_REQUIRED", field.statusMessage)
+    }
+    
+    @Test
+    fun testResolutionMismatchFails() {
+        val result = expEngine.runDisplacementExperiment(
+            referenceFrame = ImageFrame(ByteArray(640 * 480), 640, 480),
+            lensFrame = ImageFrame(ByteArray(800 * 600), 800, 600),
+            calibration = validCalibration,
+            condition = "NO_LENS",
+            lensLabel = "Test"
+        )
+        assertFalse(result.field.isValid)
+        assertEquals("RESOLUTION_MISMATCH", result.field.statusMessage)
+    }
+
+    @Test
+    fun testDxDyCalculatedFromActualCoordinates() {
+        // Since we removed block matching and mathematical undistortion,
+        // we can test displacement by feeding it mock valid corners if we had a mock opencv manager
+        // But since we can't easily mock native OpenCV in pure JVM unit test without Robolectric,
+        // we verify the structure of the vectors.
+        val vector = DisplacementVector(
+            pointId = 1,
+            refX = 100f,
+            refY = 100f,
+            obsX = 105f,
+            obsY = 100f,
+            confidence = 1.0,
+            isValid = true
+        )
+        assertEquals(5.0f, vector.dx, 0.001f)
+        assertEquals(0.0f, vector.dy, 0.001f)
+    }
+
+    @Test
+    fun testSyntheticFixturesIsolated() {
+        // Assert that the class com.example.ui.viewmodels.DisplacementExperimentViewModel
+        // does not declare 'generateCheckerBytes' method anymore.
+        val clazz = Class.forName("com.example.ui.viewmodels.DisplacementExperimentViewModel")
+        val methods = clazz.declaredMethods
+        val hasGenerateMethod = methods.any { it.name == "generateCheckerBytes" }
+        assertFalse("ViewModel should not contain generateCheckerBytes", hasGenerateMethod)
     }
 
     private val checkerGen = CheckerboardGenerator()

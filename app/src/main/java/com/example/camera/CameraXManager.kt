@@ -23,7 +23,8 @@ class CameraXManager(
     private var camera: Camera? = null
     private var imageAnalysis: ImageAnalysis? = null
     private var preview: Preview? = null
-    private var latestFrame: ImageFrame? = null
+    var latestFrame: ImageFrame? = null
+        private set
 
     private var isExposureLocked = false
     private var isFocusLocked = false

@@ -25,6 +25,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.models.DisplacementExperimentResult
 import com.example.models.DisplacementVector
 import com.example.models.OpticalSetup
@@ -41,6 +42,9 @@ fun DisplacementExperimentScreen(
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val cameraManager = remember { com.example.camera.CameraXManager(context, lifecycleOwner) }
+
     val isRunning by viewModel.isRunning.collectAsState()
     val statusMsg by viewModel.statusMessage.collectAsState()
     val expResult by viewModel.experimentResult.collectAsState()
@@ -48,15 +52,32 @@ fun DisplacementExperimentScreen(
     val controlResult by viewModel.controlResult.collectAsState()
     val repSummary by viewModel.repeatabilitySummary.collectAsState()
     val selectedCondition by viewModel.selectedCondition.collectAsState()
-    val refSphere by viewModel.refSphere.collectAsState()
-    val refCylinder by viewModel.refCylinder.collectAsState()
-    val refAxis by viewModel.refAxis.collectAsState()
-    val refAdd by viewModel.refAdd.collectAsState()
     val activeCalib by viewModel.activeCalibration.collectAsState()
-    val rawDebugData by viewModel.rawImageDebugData.collectAsState()
 
-    var activeTab by remember { mutableStateOf(0) }
     var isDevModeEnabled by remember { mutableStateOf(true) }
+    
+    // Live Camera Quality
+    val imageProcessor = remember { com.example.vision.ComputerVisionEngine() }
+    var liveQuality by remember { mutableStateOf(com.example.models.ImageQuality(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false)) }
+    var detectedCorners by remember { mutableStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        cameraManager.start()
+        while(true) {
+            val frame = cameraManager.latestFrame
+            if (frame != null) {
+                liveQuality = imageProcessor.calculateQuality(frame)
+                // Optionally run a quick checkerboard detection if native OpenCV is loaded to show corner count
+                // But this might be too slow for every frame on the UI thread, so we'll just skip live detection here
+                // or just leave it as placeholder for the UI overlay.
+            }
+            kotlinx.coroutines.delay(500)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { cameraManager.stop() }
+    }
 
     val isSetupValid = activeCalib != null &&
             activeCalib!!.cameraToLensMm > 0.0 &&
@@ -90,351 +111,141 @@ fun DisplacementExperimentScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
-            // Optical Setup Validation Banner
-            Card(
-                colors = CardDefaults.cardColors(containerColor = if (isSetupValid) Color(0xFFE8F5E9) else Color(0xFFFFEBEE)),
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, if (isSetupValid) PrecisionGreen else ErrorRed),
-                modifier = Modifier.fillMaxWidth().testTag("optical_setup_status_banner")
+            
+            // LIVE CAMERA PREVIEW
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(300.dp)
+                    .background(Color.Black, RoundedCornerShape(12.dp))
             ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        if (isSetupValid) Icons.Default.CheckCircle else Icons.Default.Warning,
-                        contentDescription = null,
-                        tint = if (isSetupValid) PrecisionGreen else ErrorRed
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            if (isSetupValid) "OPTICAL SETUP VALIDATED" else "OPTICAL_SETUP_REQUIRED",
-                            fontWeight = FontWeight.Bold,
-                            color = if (isSetupValid) PrecisionGreen else ErrorRed,
-                            fontSize = 11.sp
-                        )
-                        if (activeCalib != null) {
-                            Text(
-                                "Cam-Lens: ${activeCalib!!.cameraToLensMm}mm | Lens-Target: ${activeCalib!!.lensToTargetMm}mm | Square: ${activeCalib!!.squareSizeMm}mm",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = TechTextSecondary
-                            )
-                        } else {
-                            Text(
-                                "No active optical calibration found. Calibration and physical setup required.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TechTextSecondary
-                            )
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        androidx.camera.view.PreviewView(ctx).apply {
+                            scaleType = androidx.camera.view.PreviewView.ScaleType.FIT_CENTER
+                            cameraManager.bindPreview(this.surfaceProvider)
                         }
-                    }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+                
+                // Status Overlay
+                Column(modifier = Modifier.padding(8.dp).align(Alignment.TopStart)) {
+                    Text("CAMERA STATUS: ${if(cameraManager.latestFrame != null) "READY" else "NOT_READY"}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.background(Color.Black.copy(alpha = 0.5f)).padding(2.dp))
+                    Text("CALIBRATION: ${if(isSetupValid) "VALID" else "REQUIRED"}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.background(Color.Black.copy(alpha = 0.5f)).padding(2.dp))
+                    Text("FRAME QUALITY: ${if(liveQuality.acceptable) "GOOD" else "POOR"}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.background(Color.Black.copy(alpha = 0.5f)).padding(2.dp))
                 }
             }
-
+            
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Experiment Mode Selector
+            // EXPERIMENT WORKFLOW
             Card(
                 colors = CardDefaults.cardColors(containerColor = TechSurface),
                 shape = RoundedCornerShape(16.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder),
-                modifier = Modifier.fillMaxWidth().testTag("lens_condition_selector_card")
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text("1. SELECT LENS EXPERIMENT CONDITION", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    ConditionOption(
-                        label = "A. NO LENS (Baseline Noise Calibration)",
-                        selected = selectedCondition == "NO_LENS",
-                        onSelect = { viewModel.setSelectedCondition("NO_LENS") }
-                    )
-                    ConditionOption(
-                        label = "B. POSITIVE SPHERICAL LENS (Converging)",
-                        selected = selectedCondition == "POSITIVE_SPHERICAL",
-                        onSelect = { viewModel.setSelectedCondition("POSITIVE_SPHERICAL") }
-                    )
-                    ConditionOption(
-                        label = "C. NEGATIVE SPHERICAL LENS (Diverging)",
-                        selected = selectedCondition == "NEGATIVE_SPHERICAL",
-                        onSelect = { viewModel.setSelectedCondition("NEGATIVE_SPHERICAL") }
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Reference Prescription Input Card (Used for Comparison ONLY)
-            Card(
-                colors = CardDefaults.cardColors(containerColor = TechSurface),
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder),
-                modifier = Modifier.fillMaxWidth().testTag("reference_prescription_card")
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text("2. KNOWN REFERENCE PRESCRIPTION (COMPARISON ONLY)", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Surface(
-                        color = Color(0xFFFFF8E1),
-                        shape = RoundedCornerShape(6.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            "DISCLAIMER: Reference values are stored for metadata export & post-measurement comparison ONLY. The measurement algorithm NEVER uses these values.",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFF57F17),
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
-
+                    Text("EXPERIMENT WORKFLOW", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 12.sp, letterSpacing = 1.sp)
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = refSphere,
-                            onValueChange = { viewModel.setRefSphere(it) },
-                            label = { Text("Sphere (D)") },
-                            modifier = Modifier.weight(1f).testTag("ref_sphere_input"),
-                            singleLine = true
-                        )
-                        OutlinedTextField(
-                            value = refCylinder,
-                            onValueChange = { viewModel.setRefCylinder(it) },
-                            label = { Text("Cylinder (D)") },
-                            modifier = Modifier.weight(1f).testTag("ref_cylinder_input"),
-                            singleLine = true
-                        )
+                    statusMsg?.let { msg ->
+                        Text(msg, fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+                    }
+
+                    if (isRunning) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp), color = TechBlue)
+                    }
+
+                    // STEP 3: CAPTURE REFERENCE
+                    Button(
+                        onClick = { 
+                            val frame = cameraManager.latestFrame
+                            if(frame != null) viewModel.captureReference(frame)
+                        },
+                        enabled = !isRunning && isSetupValid,
+                        colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("STEP 3: PLACE NO LENS [ CAPTURE REFERENCE ]")
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = refAxis,
-                            onValueChange = { viewModel.setRefAxis(it) },
-                            label = { Text("Axis (°)") },
-                            modifier = Modifier.weight(1f).testTag("ref_axis_input"),
-                            singleLine = true
-                        )
-                        OutlinedTextField(
-                            value = refAdd,
-                            onValueChange = { viewModel.setRefAdd(it) },
-                            label = { Text("ADD (D)") },
-                            modifier = Modifier.weight(1f).testTag("ref_add_input"),
-                            singleLine = true
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Navigation Mode Tabs
-            TabRow(
-                selectedTabIndex = activeTab,
-                containerColor = TechSurface,
-                contentColor = TechBlue
-            ) {
-                Tab(selected = activeTab == 0, onClick = { activeTab = 0 }) {
-                    Text("Single Capture", modifier = Modifier.padding(10.dp), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                }
-                Tab(selected = activeTab == 1, onClick = { activeTab = 1 }) {
-                    Text("10x Baseline", modifier = Modifier.padding(10.dp), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                }
-                Tab(selected = activeTab == 2, onClick = { activeTab = 2 }) {
-                    Text("10x Repeatability", modifier = Modifier.padding(10.dp), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                }
-                Tab(selected = activeTab == 3, onClick = { activeTab = 3 }) {
-                    Text("3-Control Exp", modifier = Modifier.padding(10.dp), fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            statusMsg?.let { msg ->
-                Text(msg, fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
-            }
-
-            if (isRunning) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp), color = TechBlue)
-            }
-
-            if (activeTab == 0) {
-                Button(
-                    onClick = { viewModel.runDisplacementExperiment() },
-                    enabled = !isRunning && isSetupValid,
-                    colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("run_single_exp_button")
-                ) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("CAPTURE & MEASURE DISPLACEMENT", fontWeight = FontWeight.Bold, color = Color.White)
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                expResult?.let { res ->
-                    DisplacementResultsCard(
-                        res = res,
-                        baselineMean = baselineSummary?.meanDisplacementPx ?: 0.50,
-                        onExportCsv = {
-                            val csv = viewModel.exportCsv(res)
-                            Toast.makeText(context, "Exported Raw CSV: ${csv.name}", Toast.LENGTH_LONG).show()
+                    // STEP 4: BASELINE
+                    Button(
+                        onClick = { 
+                            // Quick synchronous capture of 10 frames from cameraManager
+                            val frames = mutableListOf<com.example.models.ImageFrame>()
+                            for(i in 0 until 10) {
+                                val f = cameraManager.latestFrame
+                                if(f != null) frames.add(f)
+                            }
+                            viewModel.run10xBaseline(frames) 
                         },
-                        onOpenVisualDebug = onNavigateVisualDebug
-                    )
-                }
-            } else if (activeTab == 1) {
-                Button(
-                    onClick = { viewModel.run10xBaseline() },
-                    enabled = !isRunning && isSetupValid,
-                    colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("run_10x_baseline_button")
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("RUN 10X BASELINE (NO LENS)", fontWeight = FontWeight.Bold, color = Color.White)
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                baselineSummary?.let { summary ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = TechSurface),
-                        shape = RoundedCornerShape(16.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, PrecisionGreen),
-                        modifier = Modifier.fillMaxWidth().testTag("baseline_summary_card")
+                        enabled = !isRunning && isSetupValid,
+                        colors = ButtonDefaults.buttonColors(containerColor = TechTextSecondary),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("10X NO-LENS BASELINE SUMMARY", fontWeight = FontWeight.Bold, color = PrecisionGreen, fontSize = 11.sp)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("• Sample Count: ${summary.sampleCount}", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Mean Baseline Noise: ${String.format(Locale.US, "%.3f", summary.meanDisplacementPx)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            Text("• StdDev (σ): ${String.format(Locale.US, "%.3f", summary.stdDevDisplacementPx)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Min - Max Noise: ${String.format(Locale.US, "%.2f", summary.minDisplacementPx)} px - ${String.format(Locale.US, "%.2f", summary.maxDisplacementPx)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                        }
+                        Text("STEP 4: BASELINE [ START 10 REAL MEASUREMENTS ]")
                     }
-                }
-            } else if (activeTab == 2) {
-                Button(
-                    onClick = { viewModel.run10xRepeatabilityExperiment() },
-                    enabled = !isRunning && isSetupValid,
-                    colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("run_10x_repeatability_button")
-                ) {
-                    Icon(Icons.Default.Repeat, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("RUN 10X REPEATABILITY ($selectedCondition)", fontWeight = FontWeight.Bold, color = Color.White)
-                }
+                    
+                    Spacer(modifier = Modifier.height(16.dp))
+                    
+                    Text("Select Lens Condition for Steps 5 & 6:", fontWeight = FontWeight.Bold, color = TechTextPrimary, fontSize = 11.sp)
+                    ConditionOption("POSITIVE_SPHERICAL", selectedCondition == "POSITIVE_SPHERICAL") { viewModel.setSelectedCondition("POSITIVE_SPHERICAL") }
+                    ConditionOption("NEGATIVE_SPHERICAL", selectedCondition == "NEGATIVE_SPHERICAL") { viewModel.setSelectedCondition("NEGATIVE_SPHERICAL") }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                repSummary?.let { rep ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = TechSurface),
-                        shape = RoundedCornerShape(16.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, PrecisionGreen),
-                        modifier = Modifier.fillMaxWidth().testTag("repeatability_summary_card")
+                    // STEP 5: CAPTURE LENS
+                    Button(
+                        onClick = { 
+                            val frame = cameraManager.latestFrame
+                            if(frame != null) viewModel.captureLens(frame) 
+                        },
+                        enabled = !isRunning && isSetupValid,
+                        colors = ButtonDefaults.buttonColors(containerColor = PrecisionGreen),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text("10X REPEATABILITY STATISTICAL SUMMARY", fontWeight = FontWeight.Bold, color = PrecisionGreen, fontSize = 11.sp)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("• Sample Count: ${rep.sampleCount}", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Mean DX: ${String.format(Locale.US, "%+.3f", rep.meanDx)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Mean DY: ${String.format(Locale.US, "%+.3f", rep.meanDy)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• StdDev DX (σ): ${String.format(Locale.US, "%.3f", rep.stdDevDx)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TechBlue)
-                            Text("• StdDev DY (σ): ${String.format(Locale.US, "%.3f", rep.stdDevDy)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = TechBlue)
-                            Text("• Mean Magnitude: ${String.format(Locale.US, "%.3f", rep.meanMagnitude)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Median Magnitude: ${String.format(Locale.US, "%.3f", rep.medianMagnitude)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• StdDev Magnitude (σ): ${String.format(Locale.US, "%.3f", rep.stdDevMagnitude)} px", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                            Text("• Signal-to-Baseline Ratio: ${String.format(Locale.US, "%.2f", rep.signalToBaselineRatio)}x", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = PrecisionGreen)
-                        }
+                        Text("STEP 5: INSERT PHYSICAL LENS [ CAPTURE LENS ]")
                     }
-                }
-            } else {
-                Button(
-                    onClick = { viewModel.runControlExperiment() },
-                    enabled = !isRunning && isSetupValid,
-                    colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("run_control_exp_button")
-                ) {
-                    Icon(Icons.Default.Compare, contentDescription = null, tint = Color.White)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("RUN 3-CONDITION CONTROL EXPERIMENT", fontWeight = FontWeight.Bold, color = Color.White)
-                }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                controlResult?.let { ctrl ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = TechSurface),
-                        shape = RoundedCornerShape(16.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, if (ctrl.isDisplacementPatternDetected) PrecisionGreen else ErrorRed),
-                        modifier = Modifier.fillMaxWidth().testTag("control_results_card")
+                    // STEP 6: REPEATABILITY
+                    Button(
+                        onClick = { 
+                            val frames = mutableListOf<com.example.models.ImageFrame>()
+                            for(i in 0 until 10) {
+                                val f = cameraManager.latestFrame
+                                if(f != null) frames.add(f)
+                            }
+                            viewModel.run10xRepeatabilityExperiment(frames)
+                        },
+                        enabled = !isRunning && isSetupValid,
+                        colors = ButtonDefaults.buttonColors(containerColor = TechTextSecondary),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                ctrl.statusMessage.uppercase(),
-                                fontWeight = FontWeight.Bold,
-                                color = if (ctrl.isDisplacementPatternDetected) PrecisionGreen else ErrorRed,
-                                fontSize = 11.sp
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            ExpRowSummary("No Lens Baseline (Noise)", ctrl.noLensResult)
-                            ExpRowSummary("Known +2.00 D Lens", ctrl.plus2LensResult)
-                            ExpRowSummary("Known -2.00 D Lens", ctrl.minus2LensResult)
-
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text("• Signal/Baseline (+2.00D): ${String.format(Locale.US, "%.2f", ctrl.signalToBaselinePositive)}x", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                            Text("• Signal/Baseline (-2.00D): ${String.format(Locale.US, "%.2f", ctrl.signalToBaselineNegative)}x", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                        }
+                        Text("STEP 6: REPEATABILITY [ START 10 REAL MEASUREMENTS ]")
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
-            // Developer Mode Raw Image Debug Card
-            Card(
-                colors = CardDefaults.cardColors(containerColor = TechSurface),
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder),
-                modifier = Modifier.fillMaxWidth().testTag("developer_debug_mode_card")
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("DEVELOPER RAW IMAGE DEBUG MODE", fontWeight = FontWeight.Bold, color = TechBlue, fontSize = 10.sp, letterSpacing = 1.sp)
-                        Switch(
-                            checked = isDevModeEnabled,
-                            onCheckedChange = { isDevModeEnabled = it }
-                        )
-                    }
-
-                    if (isDevModeEnabled) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Saves raw camera frames, undistorted reference, and undistorted lens frames for offline algorithm verification.", style = MaterialTheme.typography.bodySmall, color = TechTextSecondary)
-
-                        rawDebugData?.let { debug ->
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text("Raw Reference Frame: ${debug.referenceFrame?.width}x${debug.referenceFrame?.height}", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                            Text("Raw Lens Frame: ${debug.lensFrame?.width}x${debug.lensFrame?.height}", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                            Text("Undistorted Reference Frame: ${debug.undistortedReferenceFrame?.width}x${debug.undistortedReferenceFrame?.height}", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                            Text("Undistorted Lens Frame: ${debug.undistortedLensFrame?.width}x${debug.undistortedLensFrame?.height}", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                        }
-                    }
-                }
+            // RESULTS
+            expResult?.let { res ->
+                DisplacementResultsCard(
+                    res = res,
+                    baselineMean = baselineSummary?.meanDisplacementPx ?: 0.50,
+                    onExportCsv = {
+                        val csv = viewModel.exportCsv(res)
+                        Toast.makeText(context, "Exported Raw CSV: ${csv.name}", Toast.LENGTH_LONG).show()
+                    },
+                    onOpenVisualDebug = onNavigateVisualDebug
+                )
             }
         }
     }

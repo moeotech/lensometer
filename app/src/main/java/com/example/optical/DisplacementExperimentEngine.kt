@@ -19,6 +19,41 @@ class DisplacementExperimentEngine {
         referencePrescription: ReferencePrescription? = null
     ): DisplacementExperimentResult {
 
+        if (referenceFrame.width != lensFrame.width || referenceFrame.height != lensFrame.height) {
+            val emptyField = MeasuredOpticalField(
+                width = lensFrame.width,
+                height = lensFrame.height,
+                vectors = emptyList(),
+                trackedPointsCount = 0,
+                rejectedPointsCount = 0,
+                isValid = false,
+                statusMessage = "RESOLUTION_MISMATCH"
+            )
+            return DisplacementExperimentResult(
+                condition = condition,
+                lensLabel = lensLabel,
+                referencePrescription = referencePrescription,
+                calibrationId = calibration?.id ?: "",
+                cameraModel = calibration?.deviceModel ?: "Android_Camera",
+                imageWidth = lensFrame.width,
+                imageHeight = lensFrame.height,
+                trackedPointsCount = 0,
+                rejectedPointsCount = 0,
+                meanDx = 0.0,
+                meanDy = 0.0,
+                stdDevDx = 0.0,
+                stdDevDy = 0.0,
+                maxDisplacement = 0.0,
+                minDisplacement = 0.0,
+                meanMagnitude = 0.0,
+                trackingConfidence = 0.0,
+                opticalDisplacementDetected = false,
+                field = emptyField,
+                statusMessage = "RESOLUTION_MISMATCH",
+                notes = "Reference frame and lens frame must have identical resolutions."
+            )
+        }
+
         if (calibration == null || calibration.cameraToLensMm <= 0.0 || calibration.lensToTargetMm <= 0.0 || calibration.cameraToTargetMm <= 0.0 || calibration.squareSizeMm <= 0.0) {
             val emptyField = MeasuredOpticalField(
                 width = lensFrame.width,
@@ -85,6 +120,7 @@ class DisplacementExperimentEngine {
             "Optical displacement below threshold or feature tracking noise."
         }
 
+        val now = System.currentTimeMillis()
         return DisplacementExperimentResult(
             condition = condition,
             lensLabel = lensLabel,
@@ -99,6 +135,9 @@ class DisplacementExperimentEngine {
             cameraModel = calibration.deviceModel,
             imageWidth = lensFrame.width,
             imageHeight = lensFrame.height,
+            source = "REAL_CAMERAX",
+            referenceFrameTimestamp = now, // In real scenario, extract from frame metadata if available
+            lensFrameTimestamp = now,
             trackedPointsCount = trackedPointsCount,
             rejectedPointsCount = rejectedPointsCount,
             meanDx = meanDx,

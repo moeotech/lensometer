@@ -209,6 +209,8 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
     private val _refAdd = MutableStateFlow("0.00")
     val refAdd: StateFlow<String> = _refAdd.asStateFlow()
 
+    private var _referenceFrame: ImageFrame? = null
+
     private val _experimentResult = MutableStateFlow<DisplacementExperimentResult?>(null)
     val experimentResult: StateFlow<DisplacementExperimentResult?> = _experimentResult.asStateFlow()
 
@@ -253,29 +255,46 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
         return ReferencePrescription(sphere = s, cylinder = c, axis = a, add = add)
     }
 
-    fun runDisplacementExperiment() {
+    fun captureReference(frame: ImageFrame) {
         viewModelScope.launch {
             _isRunning.value = true
-            _statusMessage.value = "Measuring displacement field..."
-            delay(300)
-
+            _statusMessage.value = "Capturing Reference Frame..."
+            
             val calib = repository.getActiveCalibration()
             _activeCalibration.value = calib
-
+            
             if (calib == null || calib.cameraToLensMm <= 0.0 || calib.lensToTargetMm <= 0.0 || calib.cameraToTargetMm <= 0.0 || calib.squareSizeMm <= 0.0) {
                 _statusMessage.value = "OPTICAL_SETUP_REQUIRED: Calibration or setup distance is missing or invalid."
                 _isRunning.value = false
                 return@launch
             }
 
-            val shiftPx = when (_selectedCondition.value) {
-                "NO_LENS" -> 0
-                "POSITIVE_SPHERICAL" -> 8
-                "NEGATIVE_SPHERICAL" -> -8
-                else -> 8
+            _referenceFrame = frame
+            _statusMessage.value = "Reference Frame Captured Successfully."
+            _isRunning.value = false
+        }
+    }
+
+    fun captureLens(lensFrame: ImageFrame) {
+        viewModelScope.launch {
+            _isRunning.value = true
+            _statusMessage.value = "Measuring displacement field..."
+
+            val calib = repository.getActiveCalibration()
+            val refFrame = _referenceFrame
+
+            if (calib == null) {
+                _statusMessage.value = "OPTICAL_SETUP_REQUIRED: Calibration or setup distance is missing or invalid."
+                _isRunning.value = false
+                return@launch
             }
 
-            val (refFrame, lensFrame) = generateTestFrames(shiftPx = shiftPx)
+            if (refFrame == null) {
+                _statusMessage.value = "REFERENCE_CAPTURE_REQUIRED: Please capture the reference frame first."
+                _isRunning.value = false
+                return@launch
+            }
+
             val refRx = buildReferencePrescription()
 
             val result = expEngine.runDisplacementExperiment(
@@ -293,16 +312,18 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
             )
 
             val visionEngine = com.example.vision.ComputerVisionEngine()
-            val undistRef = visionEngine.undistort(refFrame, calib)
-            val undistLens = visionEngine.undistort(lensFrame, calib)
+            val undistRef: ImageFrame? = try { visionEngine.undistort(refFrame, calib) } catch(e: Exception) { null }
+            val undistLens: ImageFrame? = try { visionEngine.undistort(lensFrame, calib) } catch(e: Exception) { null }
 
-            _rawImageDebugData.value = RawImageDebugData(
-                referenceFrame = refFrame,
-                lensFrame = lensFrame,
-                undistortedReferenceFrame = undistRef,
-                undistortedLensFrame = undistLens,
-                isDeveloperModeEnabled = true
-            )
+            if (undistRef != null && undistLens != null) {
+                _rawImageDebugData.value = RawImageDebugData(
+                    referenceFrame = refFrame,
+                    lensFrame = lensFrame,
+                    undistortedReferenceFrame = undistRef,
+                    undistortedLensFrame = undistLens,
+                    isDeveloperModeEnabled = true
+                )
+            }
 
             _experimentResult.value = result
             _statusMessage.value = result.statusMessage
@@ -310,27 +331,30 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
         }
     }
 
-    fun run10xBaseline() {
+    fun run10xBaseline(sampleFrames: List<ImageFrame>) {
         viewModelScope.launch {
             _isRunning.value = true
             _statusMessage.value = "Running 10x No-Lens Baseline Captures..."
-            delay(400)
 
             val calib = repository.getActiveCalibration()
-            _activeCalibration.value = calib
+            val refFrame = _referenceFrame
 
-            if (calib == null || calib.cameraToLensMm <= 0.0 || calib.lensToTargetMm <= 0.0 || calib.cameraToTargetMm <= 0.0 || calib.squareSizeMm <= 0.0) {
+            if (calib == null) {
                 _statusMessage.value = "OPTICAL_SETUP_REQUIRED"
                 _isRunning.value = false
                 return@launch
             }
 
-            val w = 640
-            val h = 480
-            val refFrame = ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h)
-            val sampleFrames = (1..10).map { i ->
-                val noise = (i % 2)
-                ImageFrame(generateCheckerBytes(w, h, noise, noise), w, h)
+            if (refFrame == null) {
+                _statusMessage.value = "REFERENCE_CAPTURE_REQUIRED"
+                _isRunning.value = false
+                return@launch
+            }
+            
+            if (sampleFrames.isEmpty()) {
+                _statusMessage.value = "INVALID_FRAME: No baseline frames provided."
+                _isRunning.value = false
+                return@launch
             }
 
             val summary = expEngine.runNoLensBaseline(
@@ -345,35 +369,30 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
         }
     }
 
-    fun run10xRepeatabilityExperiment() {
+    fun run10xRepeatabilityExperiment(sampleFrames: List<ImageFrame>) {
         viewModelScope.launch {
             _isRunning.value = true
             _statusMessage.value = "Executing 10x Repeatability Suite..."
-            delay(400)
 
             val calib = repository.getActiveCalibration()
-            _activeCalibration.value = calib
+            val refFrame = _referenceFrame
 
-            if (calib == null || calib.cameraToLensMm <= 0.0 || calib.lensToTargetMm <= 0.0 || calib.cameraToTargetMm <= 0.0 || calib.squareSizeMm <= 0.0) {
+            if (calib == null) {
                 _statusMessage.value = "OPTICAL_SETUP_REQUIRED"
                 _isRunning.value = false
                 return@launch
             }
 
-            val w = 640
-            val h = 480
-            val refFrame = ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h)
-
-            val shiftPx = when (_selectedCondition.value) {
-                "NO_LENS" -> 0
-                "POSITIVE_SPHERICAL" -> 8
-                "NEGATIVE_SPHERICAL" -> -8
-                else -> 8
+            if (refFrame == null) {
+                _statusMessage.value = "REFERENCE_CAPTURE_REQUIRED"
+                _isRunning.value = false
+                return@launch
             }
-
-            val sampleFrames = (1..10).map { i ->
-                val jitter = (i % 3) - 1
-                ImageFrame(generateCheckerBytes(w, h, shiftPx + jitter, shiftPx + jitter), w, h)
+            
+            if (sampleFrames.isEmpty()) {
+                _statusMessage.value = "INVALID_FRAME: No lens frames provided."
+                _isRunning.value = false
+                return@launch
             }
 
             val baselineMean = _baselineSummary.value?.meanDisplacementPx ?: 0.50
@@ -394,28 +413,25 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
         }
     }
 
-    fun runControlExperiment() {
+    fun runControlExperiment(noLensFrames: List<ImageFrame>, plus2Frames: List<ImageFrame>, minus2Frames: List<ImageFrame>) {
         viewModelScope.launch {
             _isRunning.value = true
             _statusMessage.value = "Executing 3-Condition Control Experiment (30 Captures)..."
-            delay(500)
 
             val calib = repository.getActiveCalibration()
-            _activeCalibration.value = calib
+            val refFrame = _referenceFrame
 
-            if (calib == null || calib.cameraToLensMm <= 0.0 || calib.lensToTargetMm <= 0.0 || calib.cameraToTargetMm <= 0.0 || calib.squareSizeMm <= 0.0) {
+            if (calib == null) {
                 _statusMessage.value = "OPTICAL_SETUP_REQUIRED"
                 _isRunning.value = false
                 return@launch
             }
-
-            val w = 640
-            val h = 480
-            val refFrame = ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h)
-
-            val noLensFrames = (1..10).map { ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h) }
-            val plus2Frames = (1..10).map { i -> ImageFrame(generateCheckerBytes(w, h, 8 + (i % 2), 6 + (i % 2)), w, h) }
-            val minus2Frames = (1..10).map { i -> ImageFrame(generateCheckerBytes(w, h, -8 - (i % 2), -6 - (i % 2)), w, h) }
+            
+            if (refFrame == null) {
+                _statusMessage.value = "REFERENCE_CAPTURE_REQUIRED"
+                _isRunning.value = false
+                return@launch
+            }
 
             val result = expEngine.runControlExperiment(
                 noLensFrames = noLensFrames,
@@ -434,22 +450,6 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
 
     fun exportCsv(result: DisplacementExperimentResult): File {
         return exporter.exportDisplacementExperimentCsv(result, _activeCalibration.value)
-    }
-
-    private fun generateTestFrames(shiftPx: Int): Pair<ImageFrame, ImageFrame> {
-        val w = 640
-        val h = 480
-        val ref = ImageFrame(generateCheckerBytes(w, h, 0, 0), w, h)
-        val lens = ImageFrame(generateCheckerBytes(w, h, shiftPx, shiftPx), w, h)
-        return Pair(ref, lens)
-    }
-
-    private fun generateCheckerBytes(w: Int, h: Int, shiftX: Int, shiftY: Int): ByteArray {
-        return ByteArray(w * h) { i ->
-            val x = (i % w) + shiftX
-            val y = (i / w) + shiftY
-            if ((x / 25 + y / 25) % 2 == 0) 235.toByte() else 20.toByte()
-        }
     }
 }
 
