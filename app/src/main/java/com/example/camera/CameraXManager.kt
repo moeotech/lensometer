@@ -31,6 +31,22 @@ class CameraXManager(
     private var currentExposure = 0f
     private var currentFocusDistance = 150f
 
+    companion object {
+        const val FRAME_CAPTURE_TIMEOUT = 2000L
+    }
+
+    suspend fun awaitNextFrame(lastTimestamp: Long = 0L): ImageFrame? {
+        val startTime = System.currentTimeMillis()
+        while (System.currentTimeMillis() - startTime < FRAME_CAPTURE_TIMEOUT) {
+            val currentFrame = latestFrame
+            if (currentFrame != null && currentFrame.timestamp > lastTimestamp) {
+                return currentFrame
+            }
+            kotlinx.coroutines.delay(16)
+        }
+        return null
+    }
+
     fun bindPreview(previewViewSurfaceProvider: Preview.SurfaceProvider) {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener({

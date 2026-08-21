@@ -395,7 +395,13 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
                 return@launch
             }
 
-            val baselineMean = _baselineSummary.value?.meanDisplacementPx ?: 0.50
+            val baseline = _baselineSummary.value
+            if (baseline == null) {
+                _statusMessage.value = "BASELINE_REQUIRED"
+                _isRunning.value = false
+                return@launch
+            }
+            val baselineMean = baseline.meanDisplacementPx
 
             val summary = expEngine.runLensRepeatability(
                 referenceFrame = refFrame,

@@ -1,4 +1,6 @@
 package com.example.ui.screens
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 import android.widget.Toast
 import androidx.compose.foundation.Canvas
@@ -44,6 +46,7 @@ fun DisplacementExperimentScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val cameraManager = remember { com.example.camera.CameraXManager(context, lifecycleOwner) }
+    val coroutineScope = rememberCoroutineScope()
 
     val isRunning by viewModel.isRunning.collectAsState()
     val statusMsg by viewModel.statusMessage.collectAsState()
@@ -176,13 +179,18 @@ fun DisplacementExperimentScreen(
                     // STEP 4: BASELINE
                     Button(
                         onClick = { 
-                            // Quick synchronous capture of 10 frames from cameraManager
-                            val frames = mutableListOf<com.example.models.ImageFrame>()
-                            for(i in 0 until 10) {
-                                val f = cameraManager.latestFrame
-                                if(f != null) frames.add(f)
+                            coroutineScope.launch {
+                                val frames = mutableListOf<com.example.models.ImageFrame>()
+                                var lastTs = 0L
+                                for(i in 0 until 10) {
+                                    val f = cameraManager.awaitNextFrame(lastTs)
+                                    if(f != null) {
+                                        frames.add(f)
+                                        lastTs = f.timestamp
+                                    } else break
+                                }
+                                viewModel.run10xBaseline(frames)
                             }
-                            viewModel.run10xBaseline(frames) 
                         },
                         enabled = !isRunning && isSetupValid,
                         colors = ButtonDefaults.buttonColors(containerColor = TechTextSecondary),
@@ -217,12 +225,18 @@ fun DisplacementExperimentScreen(
                     // STEP 6: REPEATABILITY
                     Button(
                         onClick = { 
-                            val frames = mutableListOf<com.example.models.ImageFrame>()
-                            for(i in 0 until 10) {
-                                val f = cameraManager.latestFrame
-                                if(f != null) frames.add(f)
+                            coroutineScope.launch {
+                                val frames = mutableListOf<com.example.models.ImageFrame>()
+                                var lastTs = 0L
+                                for(i in 0 until 10) {
+                                    val f = cameraManager.awaitNextFrame(lastTs)
+                                    if(f != null) {
+                                        frames.add(f)
+                                        lastTs = f.timestamp
+                                    } else break
+                                }
+                                viewModel.run10xRepeatabilityExperiment(frames)
                             }
-                            viewModel.run10xRepeatabilityExperiment(frames)
                         },
                         enabled = !isRunning && isSetupValid,
                         colors = ButtonDefaults.buttonColors(containerColor = TechTextSecondary),
@@ -239,7 +253,7 @@ fun DisplacementExperimentScreen(
             expResult?.let { res ->
                 DisplacementResultsCard(
                     res = res,
-                    baselineMean = baselineSummary?.meanDisplacementPx ?: 0.50,
+                    baselineMean = baselineSummary?.meanDisplacementPx,
                     onExportCsv = {
                         val csv = viewModel.exportCsv(res)
                         Toast.makeText(context, "Exported Raw CSV: ${csv.name}", Toast.LENGTH_LONG).show()
@@ -278,11 +292,11 @@ fun ConditionOption(label: String, selected: Boolean, onSelect: () -> Unit) {
 @Composable
 fun DisplacementResultsCard(
     res: DisplacementExperimentResult,
-    baselineMean: Double = 0.50,
+    baselineMean: Double? = null,
     onExportCsv: () -> Unit,
     onOpenVisualDebug: () -> Unit
 ) {
-    val signalToBaseline = if (baselineMean > 0.001) res.meanMagnitude / baselineMean else res.meanMagnitude
+    val signalToBaseline = if (baselineMean != null && baselineMean > 0.001) res.meanMagnitude / baselineMean else 0.0
 
     Card(
         colors = CardDefaults.cardColors(containerColor = TechSurface),

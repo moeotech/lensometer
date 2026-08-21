@@ -120,8 +120,7 @@ class DisplacementExperimentEngine {
             "Optical displacement below threshold or feature tracking noise."
         }
 
-        val now = System.currentTimeMillis()
-        return DisplacementExperimentResult(
+                return DisplacementExperimentResult(
             condition = condition,
             lensLabel = lensLabel,
             referencePrescription = referencePrescription,
@@ -136,8 +135,8 @@ class DisplacementExperimentEngine {
             imageWidth = lensFrame.width,
             imageHeight = lensFrame.height,
             source = "REAL_CAMERAX",
-            referenceFrameTimestamp = now, // In real scenario, extract from frame metadata if available
-            lensFrameTimestamp = now,
+            referenceFrameTimestamp = referenceFrame.timestamp,
+            lensFrameTimestamp = lensFrame.timestamp,
             trackedPointsCount = trackedPointsCount,
             rejectedPointsCount = rejectedPointsCount,
             meanDx = meanDx,
