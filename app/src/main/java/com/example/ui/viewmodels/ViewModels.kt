@@ -1,5 +1,8 @@
 package com.example.ui.viewmodels
 
+import kotlinx.coroutines.isActive
+
+
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -189,10 +192,19 @@ class CalibrationViewModel(application: Application) : AndroidViewModel(applicat
     }
 }
 
+data class LiveCheckerboardState(
+    val isDetected: Boolean = false,
+    val cornersFound: Int = 0,
+    val message: String = "NOT DETECTED",
+    val qualityStatus: String = "BAD",
+    val referencePoints: List<Pair<Float, Float>> = emptyList()
+)
+
 class DisplacementExperimentViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = MeasurementRepository(application)
     private val expEngine = DisplacementExperimentEngine()
     private val exporter = MeasurementExporter(application)
+    private val visionEngine = ComputerVisionEngine()
 
     private val _selectedCondition = MutableStateFlow("POSITIVE_SPHERICAL")
     val selectedCondition: StateFlow<String> = _selectedCondition.asStateFlow()
@@ -210,6 +222,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
     val refAdd: StateFlow<String> = _refAdd.asStateFlow()
 
     private var _referenceFrame: ImageFrame? = null
+    val hasReference: Boolean get() = _referenceFrame != null
 
     private val _experimentResult = MutableStateFlow<DisplacementExperimentResult?>(null)
     val experimentResult: StateFlow<DisplacementExperimentResult?> = _experimentResult.asStateFlow()
@@ -235,6 +248,14 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
+    private val _liveState = MutableStateFlow(LiveCheckerboardState())
+    val liveState: StateFlow<LiveCheckerboardState> = _liveState.asStateFlow()
+
+    private val _isVisualDebugEnabled = MutableStateFlow(false)
+    val isVisualDebugEnabled: StateFlow<Boolean> = _isVisualDebugEnabled.asStateFlow()
+
+    private var liveAnalysisJob: kotlinx.coroutines.Job? = null
+
     init {
         viewModelScope.launch {
             _activeCalibration.value = repository.getActiveCalibration()
@@ -247,60 +268,110 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
     fun setRefAxis(v: String) { _refAxis.value = v }
     fun setRefAdd(v: String) { _refAdd.value = v }
 
+    fun toggleVisualDebug() {
+        _isVisualDebugEnabled.value = !_isVisualDebugEnabled.value
+    }
+
     fun buildReferencePrescription(): ReferencePrescription {
         val s = _refSphere.value.toDoubleOrNull() ?: 0.0
         val c = _refCylinder.value.toDoubleOrNull() ?: 0.0
         val a = _refAxis.value.toDoubleOrNull() ?: 0.0
         val add = _refAdd.value.toDoubleOrNull() ?: 0.0
-        return ReferencePrescription(sphere = s, cylinder = c, axis = a, add = add)
+        return ReferencePrescription(s, c, a.toDouble(), add)
     }
 
-    fun captureReference(frame: ImageFrame) {
-        viewModelScope.launch {
-            _isRunning.value = true
-            _statusMessage.value = "Capturing Reference Frame..."
-            
-            val calib = repository.getActiveCalibration()
-            _activeCalibration.value = calib
-            
-            if (calib == null || calib.cameraToLensMm <= 0.0 || calib.lensToTargetMm <= 0.0 || calib.cameraToTargetMm <= 0.0 || calib.squareSizeMm <= 0.0) {
-                _statusMessage.value = "OPTICAL_SETUP_REQUIRED: Calibration or setup distance is missing or invalid."
-                _isRunning.value = false
-                return@launch
+    fun startLiveAnalysis(cameraManager: com.example.camera.CameraXManager) {
+        if (liveAnalysisJob?.isActive == true) return
+        liveAnalysisJob = viewModelScope.launch {
+            while (true) {
+                val frame = cameraManager.latestFrame
+                if (frame != null) {
+                    val pattern = try { visionEngine.detectReference(frame) } catch (e: Exception) { null }
+                    val q = try { visionEngine.calculateQuality(frame) } catch (e: Exception) { null }
+                    
+                    if (pattern != null && q != null) {
+                        _liveState.value = LiveCheckerboardState(
+                            isDetected = true,
+                            cornersFound = pattern.markerPoints.size,
+                            message = "DETECTED",
+                            qualityStatus = if (q.acceptable) "GOOD" else "BAD",
+                            referencePoints = pattern.markerPoints
+                        )
+                    } else {
+                        _liveState.value = LiveCheckerboardState()
+                    }
+                }
+                kotlinx.coroutines.delay(100)
             }
-
-            _referenceFrame = frame
-            _statusMessage.value = "Reference Frame Captured Successfully."
-            _isRunning.value = false
         }
     }
 
-    fun captureLens(lensFrame: ImageFrame) {
+    fun stopLiveAnalysis() {
+        liveAnalysisJob?.cancel()
+        liveAnalysisJob = null
+    }
+
+    fun captureReferenceFrame(frame: ImageFrame) {
+        val calib = _activeCalibration.value
+        if (calib == null) {
+            _statusMessage.value = "CALIBRATION_REQUIRED"
+            return
+        }
+        val pattern = visionEngine.detectReference(frame)
+        if (pattern == null) {
+            _statusMessage.value = "CHECKERBOARD_NOT_DETECTED"
+            return
+        }
+        if (pattern.markerPoints.size < 54) {
+            _statusMessage.value = "INSUFFICIENT_VALID_FEATURES"
+            return
+        }
+        _referenceFrame = frame
+        _statusMessage.value = "REFERENCE_CAPTURED"
+    }
+
+    fun runDisplacementExperiment(lensFrame: ImageFrame) {
         viewModelScope.launch {
             _isRunning.value = true
-            _statusMessage.value = "Measuring displacement field..."
+            _statusMessage.value = "Analyzing Displacement..."
 
             val calib = repository.getActiveCalibration()
             val refFrame = _referenceFrame
 
             if (calib == null) {
-                _statusMessage.value = "OPTICAL_SETUP_REQUIRED: Calibration or setup distance is missing or invalid."
+                _statusMessage.value = "CALIBRATION_REQUIRED"
+                _experimentResult.value = DisplacementExperimentResult(field = com.example.models.MeasuredOpticalField(0, 0, emptyList(), isValid = false, statusMessage = "CALIBRATION_REQUIRED"), statusMessage = "CALIBRATION_REQUIRED")
                 _isRunning.value = false
                 return@launch
             }
 
             if (refFrame == null) {
-                _statusMessage.value = "REFERENCE_CAPTURE_REQUIRED: Please capture the reference frame first."
+                _statusMessage.value = "REFERENCE_CAPTURE_REQUIRED"
+                _isRunning.value = false
+                return@launch
+            }
+
+            val pattern = visionEngine.detectReference(lensFrame)
+            if (pattern == null) {
+                _statusMessage.value = "CHECKERBOARD_NOT_DETECTED"
+                _experimentResult.value = DisplacementExperimentResult(field = com.example.models.MeasuredOpticalField(0, 0, emptyList(), isValid = false, statusMessage = "CHECKERBOARD_NOT_DETECTED"), statusMessage = "CHECKERBOARD_NOT_DETECTED")
+                _isRunning.value = false
+                return@launch
+            }
+            if (pattern.markerPoints.size < 54) {
+                _statusMessage.value = "INSUFFICIENT_VALID_FEATURES"
+                _experimentResult.value = DisplacementExperimentResult(field = com.example.models.MeasuredOpticalField(0, 0, emptyList(), isValid = false, statusMessage = "INSUFFICIENT_VALID_FEATURES"), statusMessage = "INSUFFICIENT_VALID_FEATURES")
                 _isRunning.value = false
                 return@launch
             }
 
             val refRx = buildReferencePrescription()
-
             val result = expEngine.runDisplacementExperiment(
                 referenceFrame = refFrame,
                 lensFrame = lensFrame,
                 calibration = calib,
+                lensRegion = null,
+                targetPattern = null,
                 condition = _selectedCondition.value,
                 lensLabel = when (_selectedCondition.value) {
                     "NO_LENS" -> "NO_LENS_BASELINE"
@@ -311,7 +382,6 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
                 referencePrescription = refRx
             )
 
-            val visionEngine = com.example.vision.ComputerVisionEngine()
             val undistRef: ImageFrame? = try { visionEngine.undistort(refFrame, calib) } catch(e: Exception) { null }
             val undistLens: ImageFrame? = try { visionEngine.undistort(lensFrame, calib) } catch(e: Exception) { null }
 
@@ -340,7 +410,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
             val refFrame = _referenceFrame
 
             if (calib == null) {
-                _statusMessage.value = "OPTICAL_SETUP_REQUIRED"
+                _statusMessage.value = "CALIBRATION_REQUIRED"
                 _isRunning.value = false
                 return@launch
             }
@@ -357,9 +427,17 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
                 return@launch
             }
 
+            // Reject if ANY frame lacks checkerboard
+            val validFrames = sampleFrames.filter { visionEngine.detectReference(it) != null && visionEngine.detectReference(it)!!.markerPoints.size == 54 }
+            if (validFrames.size < sampleFrames.size) {
+                _statusMessage.value = "CHECKERBOARD_NOT_DETECTED"
+                _isRunning.value = false
+                return@launch
+            }
+
             val summary = expEngine.runNoLensBaseline(
                 referenceFrame = refFrame,
-                noLensFrames = sampleFrames,
+                noLensFrames = validFrames,
                 calibration = calib
             )
 
@@ -378,7 +456,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
             val refFrame = _referenceFrame
 
             if (calib == null) {
-                _statusMessage.value = "OPTICAL_SETUP_REQUIRED"
+                _statusMessage.value = "CALIBRATION_REQUIRED"
                 _isRunning.value = false
                 return@launch
             }
@@ -395,6 +473,14 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
                 return@launch
             }
 
+            // Reject if ANY frame lacks checkerboard
+            val validFrames = sampleFrames.filter { visionEngine.detectReference(it) != null && visionEngine.detectReference(it)!!.markerPoints.size == 54 }
+            if (validFrames.size < sampleFrames.size) {
+                _statusMessage.value = "CHECKERBOARD_NOT_DETECTED"
+                _isRunning.value = false
+                return@launch
+            }
+
             val baseline = _baselineSummary.value
             if (baseline == null) {
                 _statusMessage.value = "BASELINE_REQUIRED"
@@ -405,7 +491,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
 
             val summary = expEngine.runLensRepeatability(
                 referenceFrame = refFrame,
-                sampleFrames = sampleFrames,
+                sampleFrames = validFrames,
                 calibration = calib,
                 condition = _selectedCondition.value,
                 lensLabel = "${_selectedCondition.value}_10X",
@@ -428,7 +514,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
             val refFrame = _referenceFrame
 
             if (calib == null) {
-                _statusMessage.value = "OPTICAL_SETUP_REQUIRED"
+                _statusMessage.value = "CALIBRATION_REQUIRED"
                 _isRunning.value = false
                 return@launch
             }
