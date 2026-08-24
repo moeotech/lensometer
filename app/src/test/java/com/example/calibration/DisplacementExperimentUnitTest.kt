@@ -41,7 +41,7 @@ class DisplacementExperimentUnitTest {
         val w = 640
         val h = 480
         val blackFrame = ImageFrame(ByteArray(w * h), w, h)
-        val pattern = visionEngine.detectReference(blackFrame)
+        val pattern = visionEngine.detectReference(blackFrame, 10.0)
         assertNull(pattern)
     }
 

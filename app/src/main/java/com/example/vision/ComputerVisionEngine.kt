@@ -7,7 +7,7 @@ import kotlin.math.*
 interface ImageProcessor {
     fun undistort(frame: ImageFrame, profile: CalibrationProfile): ImageFrame
     fun detectLens(frame: ImageFrame): LensRegion?
-    fun detectReference(frame: ImageFrame): ReferencePattern?
+    fun detectReference(frame: ImageFrame, squareSizeMm: Double): ReferencePattern?
     fun calculateQuality(frame: ImageFrame): ImageQuality
     fun computeDisplacementField(
         referenceFrame: ImageFrame,
@@ -94,7 +94,7 @@ class ComputerVisionEngine : ImageProcessor {
         )
     }
 
-    override fun detectReference(frame: ImageFrame): ReferencePattern? {
+    override fun detectReference(frame: ImageFrame, squareSizeMm: Double): ReferencePattern? {
         val cols = 9
         val rows = 6
         val corners = opencvHelper.findChessboardCorners(frame, cols, rows)
@@ -103,7 +103,7 @@ class ComputerVisionEngine : ImageProcessor {
             val minX = pts.minOf { it.first }
             val maxX = pts.maxOf { it.first }
             val spanPx = (maxX - minX).toDouble()
-            val scaleMmPerPx = if (spanPx > 10.0) 80.0 / spanPx else 0.082
+            val scaleMmPerPx = (8.0 * squareSizeMm) / spanPx
 
             return ReferencePattern(
                 detectedCols = cols,

@@ -201,6 +201,10 @@ data class LiveCheckerboardState(
 )
 
 class DisplacementExperimentViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val _opticalSetup = MutableStateFlow(OpticalSetup())
+    val opticalSetup: StateFlow<OpticalSetup> = _opticalSetup.asStateFlow()
+
     private val repository = MeasurementRepository(application)
     private val expEngine = DisplacementExperimentEngine()
     private val exporter = MeasurementExporter(application)
@@ -286,7 +290,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
             while (true) {
                 val frame = cameraManager.latestFrame
                 if (frame != null) {
-                    val pattern = try { visionEngine.detectReference(frame) } catch (e: Exception) { null }
+                    val pattern = try { visionEngine.detectReference(frame, _opticalSetup.value.squareSizeMm) } catch (e: Exception) { null }
                     val q = try { visionEngine.calculateQuality(frame) } catch (e: Exception) { null }
                     
                     if (pattern != null && q != null) {
@@ -317,7 +321,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
             _statusMessage.value = "CALIBRATION_REQUIRED"
             return
         }
-        val pattern = visionEngine.detectReference(frame)
+        val pattern = try { visionEngine.detectReference(frame, _opticalSetup.value.squareSizeMm) } catch(e: Exception) { null }
         if (pattern == null) {
             _statusMessage.value = "CHECKERBOARD_NOT_DETECTED"
             return
@@ -351,7 +355,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
                 return@launch
             }
 
-            val pattern = visionEngine.detectReference(lensFrame)
+            val pattern = try { visionEngine.detectReference(lensFrame, _opticalSetup.value.squareSizeMm) } catch(e: Exception) { null }
             if (pattern == null) {
                 _statusMessage.value = "CHECKERBOARD_NOT_DETECTED"
                 _experimentResult.value = DisplacementExperimentResult(field = com.example.models.MeasuredOpticalField(0, 0, emptyList(), isValid = false, statusMessage = "CHECKERBOARD_NOT_DETECTED"), statusMessage = "CHECKERBOARD_NOT_DETECTED")
@@ -428,7 +432,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
             }
 
             // Reject if ANY frame lacks checkerboard
-            val validFrames = sampleFrames.filter { visionEngine.detectReference(it) != null && visionEngine.detectReference(it)!!.markerPoints.size == 54 }
+            val validFrames = sampleFrames.filter { (try { visionEngine.detectReference(it, _opticalSetup.value.squareSizeMm) } catch(e: Exception) { null }) != null && (try { visionEngine.detectReference(it, _opticalSetup.value.squareSizeMm) } catch(e: Exception) { null })!!.markerPoints.size == 54 }
             if (validFrames.size < sampleFrames.size) {
                 _statusMessage.value = "CHECKERBOARD_NOT_DETECTED"
                 _isRunning.value = false
@@ -474,7 +478,7 @@ class DisplacementExperimentViewModel(application: Application) : AndroidViewMod
             }
 
             // Reject if ANY frame lacks checkerboard
-            val validFrames = sampleFrames.filter { visionEngine.detectReference(it) != null && visionEngine.detectReference(it)!!.markerPoints.size == 54 }
+            val validFrames = sampleFrames.filter { (try { visionEngine.detectReference(it, _opticalSetup.value.squareSizeMm) } catch(e: Exception) { null }) != null && (try { visionEngine.detectReference(it, _opticalSetup.value.squareSizeMm) } catch(e: Exception) { null })!!.markerPoints.size == 54 }
             if (validFrames.size < sampleFrames.size) {
                 _statusMessage.value = "CHECKERBOARD_NOT_DETECTED"
                 _isRunning.value = false
