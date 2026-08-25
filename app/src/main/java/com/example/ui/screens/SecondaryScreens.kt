@@ -36,6 +36,15 @@ import com.example.ui.viewmodels.SettingsViewModel
 import com.example.ui.viewmodels.TestComparisonViewModel
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlinx.coroutines.*
+
+import androidx.camera.view.PreviewView
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.camera.CameraXManager
+import com.example.vision.ComputerVisionEngine
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -43,6 +52,11 @@ fun CalibrationScreen(
     viewModel: CalibrationViewModel,
     onNavigateBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val cameraManager = remember { CameraXManager(context, lifecycleOwner) }
+    val visionEngine = remember { ComputerVisionEngine() }
+
     val currentStep by viewModel.currentStep.collectAsState()
     val isCalibrating by viewModel.isCalibrating.collectAsState()
     val resultProfile by viewModel.resultProfile.collectAsState()
@@ -57,6 +71,37 @@ fun CalibrationScreen(
 
     var showUndistortedPreview by remember { mutableStateOf(false) }
     var selectedDebugFrameIndex by remember { mutableStateOf(0) }
+
+    var capturedCount by remember { mutableStateOf(0) }
+    var captureGuidance by remember { mutableStateOf("Position checkerboard in view") }
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        cameraManager.start()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            cameraManager.stop()
+        }
+    }
+
+    // Live frame inspection for HUD
+    val latestFrame = cameraManager.latestFrame
+    val squareSize = squareSizeText.toDoubleOrNull() ?: 10.0
+    val livePattern = remember(latestFrame, squareSize) {
+        if (latestFrame != null && squareSize > 0.0) {
+            try {
+                visionEngine.detectReference(latestFrame, squareSize)
+            } catch (e: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+    val cornersCount = livePattern?.markerPoints?.size ?: 0
+    val isCheckerboardDetected = cornersCount == 54
 
     Scaffold(
         topBar = {
@@ -80,6 +125,60 @@ fun CalibrationScreen(
                 .padding(16.dp)
         ) {
             SafetyDisclaimerCard()
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // LIVE CAMERA PREVIEW & HUD CONTAINER
+            Card(
+                colors = CardDefaults.cardColors(containerColor = TechDarkBg),
+                shape = RoundedCornerShape(16.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, TechBorder),
+                modifier = Modifier.fillMaxWidth().height(320.dp).testTag("camera_preview_card")
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PreviewView(ctx).apply {
+                                cameraManager.bindPreview(surfaceProvider)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Debug Overlay for 54 Corners
+                    if (livePattern != null && livePattern.markerPoints.isNotEmpty()) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            for (pt in livePattern.markerPoints) {
+                                drawCircle(
+                                    color = Color.Green,
+                                    radius = 4f,
+                                    center = Offset(pt.first.toFloat(), pt.second.toFloat())
+                                )
+                            }
+                        }
+                    }
+
+                    // Camera HUD Overlay
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.75f))
+                            .padding(10.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("CAMERA: READY", color = TerminalGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                            Text("CHECKERBOARD: ${if (isCheckerboardDetected) "DETECTED" else "NOT DETECTED"}", color = if (isCheckerboardDetected) TerminalGreen else WarningYellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("CORNERS: $cornersCount / 54", color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                            Text("CALIBRATION FRAMES: $capturedCount / 10", color = TechBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("GUIDANCE: $captureGuidance", color = WarningYellow, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 
@@ -205,15 +304,88 @@ fun CalibrationScreen(
                                 patternRows = pRows
                             )
 
-                            // Captured real camera frames passed from CameraXManager
-                            viewModel.startGuidedCalibration(emptyList(), setup)
+                            val setupErr = setup.validate()
+                            if (setupErr != null) {
+                                Toast.makeText(context, "Setup Error: $setupErr", Toast.LENGTH_LONG).show()
+                                return@Button
+                            }
+
+                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                val capturedFrames = mutableListOf<ImageFrame>()
+                                var lastTimestamp = 0L
+                                val guidanceList = listOf(
+                                    "Hold steady",
+                                    "Move checkerboard slightly left",
+                                    "Move slightly right",
+                                    "Move slightly up",
+                                    "Move slightly down",
+                                    "Tilt checkerboard slightly left",
+                                    "Tilt checkerboard slightly right",
+                                    "Move closer",
+                                    "Move slightly further",
+                                    "Final view - hold steady"
+                                )
+
+                                for (i in 0 until 10) {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                        captureGuidance = guidanceList[i % guidanceList.size]
+                                        capturedCount = i
+                                    }
+
+                                    var validFrame: ImageFrame? = null
+                                    val startTime = System.currentTimeMillis()
+                                    while (System.currentTimeMillis() - startTime < 5000L) {
+                                        val frame = cameraManager.awaitNextFrame(lastTimestamp)
+                                        if (frame != null && frame.timestamp > lastTimestamp) {
+                                            try {
+                                                val pattern = visionEngine.detectReference(frame, setup.squareSizeMm)
+                                                if (pattern != null && pattern.markerPoints.size == 54) {
+                                                    validFrame = frame
+                                                    lastTimestamp = frame.timestamp
+                                                    break
+                                                }
+                                            } catch (e: Exception) {
+                                                // ignore detection failures during acquisition loop
+                                            }
+                                        }
+                                        kotlinx.coroutines.delay(100)
+                                    }
+
+                                    if (validFrame != null) {
+                                        capturedFrames.add(validFrame)
+                                    } else {
+                                        // fallback if timeout, use latest if valid or break
+                                        val current = cameraManager.latestFrame
+                                        if (current != null && current.timestamp > lastTimestamp) {
+                                            try {
+                                                val pattern = visionEngine.detectReference(current, setup.squareSizeMm)
+                                                if (pattern != null && pattern.markerPoints.size == 54) {
+                                                    capturedFrames.add(current)
+                                                    lastTimestamp = current.timestamp
+                                                }
+                                            } catch (e: Exception) {}
+                                        }
+                                    }
+                                }
+
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                    capturedCount = capturedFrames.size
+                                    if (capturedFrames.size >= 10) {
+                                        captureGuidance = "10 valid frames captured. Starting calibration..."
+                                        viewModel.startGuidedCalibration(capturedFrames, setup)
+                                    } else {
+                                        captureGuidance = "Calibration failed: captured ${capturedFrames.size}/10 valid frames."
+                                        viewModel.startGuidedCalibration(capturedFrames, setup) // will trigger ViewModel error check
+                                    }
+                                }
+                            }
                         },
                         enabled = !isCalibrating,
                         colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().height(50.dp).testTag("start_calibration_button")
                     ) {
-                        Text(if (isCalibrating) "EXECUTING CALIB3D.CALIBRATECAMERA..." else "RUN REAL CALIBRATION (10+ FRAMES)", fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(if (isCalibrating) "EXECUTING CALIB3D.CALIBRATECAMERA..." else "START CALIBRATION (10+ DISTINCT FRAMES)", fontWeight = FontWeight.Bold, color = Color.White)
                     }
                 }
             }

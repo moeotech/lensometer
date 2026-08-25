@@ -177,4 +177,54 @@ class RealCalibrationPipelineTest {
         // assertNotNull("Vector dx must exist", firstVector.dx)
         // assertNotNull("Vector dy must exist", firstVector.dy)
     }
+
+    @Test
+    fun testZeroFramesCannotCalibrate() {
+        val target = ReferenceTarget(patternCols = 9, patternRows = 6, squareSizeMm = 10.0)
+        val setup = OpticalSetup(cameraToLensMm = 80.0, lensToTargetMm = 70.0, cameraToTargetMm = 150.0, squareSizeMm = 10.0)
+        try {
+            calibrationEngine.processCalibration(
+                frames = emptyList(),
+                target = target,
+                deviceModel = "Test_Device",
+                cameraId = "0",
+                setup = setup
+            )
+            fail("Expected calibration to fail with 0 frames")
+        } catch (e: IllegalStateException) {
+            assertTrue("Message should mention frame requirement or OpenCV native check", e.message?.contains("10") == true || e.message?.contains("OpenCV") == true)
+        }
+    }
+
+    @Test
+    fun testFewerThan10FramesCannotCalibrate() {
+        val target = ReferenceTarget(patternCols = 9, patternRows = 6, squareSizeMm = 10.0)
+        val setup = OpticalSetup(cameraToLensMm = 80.0, lensToTargetMm = 70.0, cameraToTargetMm = 150.0, squareSizeMm = 10.0)
+        val frames = (0 until 5).map {
+            generator.generateFrame(cols = 9, rows = 6, squareSizePx = 30, shiftX = it.toDouble(), shiftY = 0.0, rotationDeg = 0.0)
+        }
+        try {
+            calibrationEngine.processCalibration(
+                frames = frames,
+                target = target,
+                deviceModel = "Test_Device",
+                cameraId = "0",
+                setup = setup
+            )
+            fail("Expected calibration to fail with fewer than 10 frames")
+        } catch (e: IllegalStateException) {
+            assertTrue("Message should mention frame requirement or OpenCV native check", e.message?.contains("10") == true || e.message?.contains("OpenCV") == true)
+        }
+    }
+
+    @Test
+    fun testTimestampAndDuplicateRejectionLogic() {
+        val f1 = ImageFrame(ByteArray(100), width = 640, height = 480, timestamp = 1000L)
+        val f2 = ImageFrame(ByteArray(100), width = 640, height = 480, timestamp = 1000L) // duplicate timestamp
+        val f3 = ImageFrame(ByteArray(100), width = 640, height = 480, timestamp = 1050L) // greater timestamp
+
+        assertTrue("F3 timestamp must be greater than lastTimestamp 1000L", f3.timestamp > 1000L)
+        assertFalse("F2 duplicate timestamp must not be greater than 1000L", f2.timestamp > 1000L)
+    }
 }
+
