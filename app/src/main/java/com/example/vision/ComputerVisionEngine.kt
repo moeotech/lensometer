@@ -95,6 +95,9 @@ class ComputerVisionEngine : ImageProcessor {
     }
 
     override fun detectReference(frame: ImageFrame, squareSizeMm: Double): ReferencePattern? {
+        if (squareSizeMm <= 0.0) {
+            throw IllegalStateException("OPTICAL_SETUP_REQUIRED")
+        }
         val cols = 9
         val rows = 6
         val corners = opencvHelper.findChessboardCorners(frame, cols, rows)
@@ -103,6 +106,7 @@ class ComputerVisionEngine : ImageProcessor {
             val minX = pts.minOf { it.first }
             val maxX = pts.maxOf { it.first }
             val spanPx = (maxX - minX).toDouble()
+            if (spanPx <= 0.0) return null
             val scaleMmPerPx = (8.0 * squareSizeMm) / spanPx
 
             return ReferencePattern(

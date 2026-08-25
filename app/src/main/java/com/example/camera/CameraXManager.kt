@@ -26,6 +26,8 @@ class CameraXManager(
     var latestFrame: ImageFrame? = null
         private set
 
+    private val frameQueue = java.util.concurrent.LinkedBlockingQueue<ImageFrame>(50)
+
     private var isExposureLocked = false
     private var isFocusLocked = false
     private var currentExposure = 0f
@@ -35,16 +37,19 @@ class CameraXManager(
         const val FRAME_CAPTURE_TIMEOUT = 2000L
     }
 
-    suspend fun awaitNextFrame(lastTimestamp: Long = 0L): ImageFrame? {
+    suspend fun awaitNextFrame(lastTimestamp: Long = 0L): ImageFrame? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
         while (System.currentTimeMillis() - startTime < FRAME_CAPTURE_TIMEOUT) {
-            val currentFrame = latestFrame
-            if (currentFrame != null && currentFrame.timestamp > lastTimestamp) {
-                return currentFrame
+            val frame = frameQueue.poll(50, java.util.concurrent.TimeUnit.MILLISECONDS)
+            if (frame != null && frame.timestamp > lastTimestamp) {
+                return@withContext frame
             }
-            kotlinx.coroutines.delay(16)
         }
-        return null
+        val current = latestFrame
+        if (current != null && current.timestamp > lastTimestamp) {
+            return@withContext current
+        }
+        return@withContext null
     }
 
     fun bindPreview(previewViewSurfaceProvider: Preview.SurfaceProvider) {
@@ -89,7 +94,7 @@ class CameraXManager(
                 val bytes = ByteArray(buffer.remaining())
                 buffer.get(bytes)
 
-                latestFrame = ImageFrame(
+                val frame = ImageFrame(
                     data = bytes,
                     width = image.width,
                     height = image.height,
@@ -100,6 +105,8 @@ class CameraXManager(
                     focalLength = 4.25,
                     focusDistanceMm = currentFocusDistance.toDouble()
                 )
+                latestFrame = frame
+                frameQueue.offer(frame)
             }
         } catch (e: Exception) {
             Log.e("CameraXManager", "Error processing frame", e)

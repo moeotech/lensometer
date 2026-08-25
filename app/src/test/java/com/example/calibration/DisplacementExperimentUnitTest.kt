@@ -45,6 +45,14 @@ class DisplacementExperimentUnitTest {
         assertNull(pattern)
     }
 
+    @Test(expected = IllegalStateException::class)
+    fun testOpticalSetupRequiredForReference() {
+        val w = 640
+        val h = 480
+        val frame = ImageFrame(ByteArray(w * h), w, h)
+        visionEngine.detectReference(frame, 0.0)
+    }
+
     @Test
     fun testCalibrationMissing() {
         val w = 640

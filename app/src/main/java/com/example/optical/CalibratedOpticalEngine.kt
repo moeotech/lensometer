@@ -40,7 +40,7 @@ class CalibratedOpticalEngine : OpticalMeasurementEngine {
     ): MeasurementResult {
         // Step 1: Detect lens boundary & reference pattern
         val lensRegion = visionEngine.detectLens(lensFrame)
-        val refPattern = try { visionEngine.detectReference(reference, setup.squareSizeMm) } catch(e: Exception) { null }
+        val refPattern = visionEngine.detectReference(reference, setup.squareSizeMm)
 
         // Step 2: Compute actual image-based displacement field (Frame A vs Frame B)
         val opticalField = visionEngine.computeDisplacementField(

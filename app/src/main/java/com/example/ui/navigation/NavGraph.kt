@@ -51,9 +51,6 @@ fun LensMeasureNavGraph(
             )
         }
 
-        
-
-
         composable(Screen.VisualDebug.route) {
             val expViewModel: DisplacementExperimentViewModel = viewModel()
             VisualDebugScreen(
@@ -61,6 +58,8 @@ fun LensMeasureNavGraph(
                 onNavigateBack = { navController.popBackStack() }
             )
         }
+
+        
 
         composable(Screen.NewMeasurement.route) {
             val measurementViewModel: MeasurementViewModel = viewModel()
