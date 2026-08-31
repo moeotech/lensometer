@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "LensMeasure"
+rootProject.name = "Optical Experiment V1"
 
 include(":app")
